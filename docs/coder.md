@@ -13,9 +13,25 @@ The Coder agent runs as `dev`; s6 remains PID 1 and continues to supervise
 Caddy, code-server, and JupyterLab. The example below does not publish a host
 port or require privileged mode.
 
+## Before you start
+
+- **Set a wildcard access URL** on the Coder server, for example
+  `CODER_WILDCARD_ACCESS_URL=*.coder.example.com`, with
+  [matching DNS and TLS](https://coder.com/docs/admin/networking/wildcard-access-url).
+  The example serves the workspace on its own subdomain and does not open without it.
+- **Then set `CODER_DISABLE_PATH_APPS=true`.** A path-based app shares an origin with
+  the Coder API, so a script in any page it shows, such as a notebook output, can act
+  as you in all your workspaces. Coder
+  [recommends this too](https://coder.com/docs/admin/security/security-best-practices).
+- **Check the number of networks.** The example creates one Docker network per running
+  workspace. Docker's default address ranges allow about 30 per host; for more, set
+  smaller ranges in
+  [`default-address-pools`](https://docs.docker.com/reference/cli/dockerd/) on the host.
+
 ## Coder template example
 
-Minimal Terraform template for a Docker-based Coder workspace:
+Minimal Terraform template for a Docker-based Coder workspace. It needs an image of
+`2.0.0` or later: in older ones, `PASSWORD` does not protect JupyterLab.
 
 ```hcl
 terraform {
@@ -26,6 +42,10 @@ terraform {
     }
     docker = {
       source  = "kreuzwerker/docker"
+      version = "~> 3.0"
+    }
+    random = {
+      source  = "hashicorp/random"
       version = "~> 3.0"
     }
   }
@@ -41,9 +61,21 @@ resource "coder_agent" "main" {
   dir  = "/workspace"
 }
 
+# Protects code-server and JupyterLab; stays the same for the life of the workspace.
+resource "random_password" "workspace" {
+  length  = 24
+  special = false
+}
+
 resource "docker_image" "workspace" {
-  name         = "ghcr.io/jo-cube/workspace:platform-latest"
+  name         = "ghcr.io/jo-cube/workspace:full-latest"
   keep_locally = true
+}
+
+# Containers on Docker's default network can reach each other, so each workspace gets its own.
+resource "docker_network" "workspace" {
+  count = data.coder_workspace.me.start_count
+  name  = "coder-${data.coder_workspace.me.id}"
 }
 
 resource "docker_volume" "home" {
@@ -54,15 +86,19 @@ resource "docker_volume" "workspace" {
   name = "coder-${data.coder_workspace.me.id}-workspace"
 }
 
+resource "docker_volume" "cache" {
+  name = "coder-${data.coder_workspace.me.id}-cache"
+}
+
 resource "docker_container" "workspace" {
   count = data.coder_workspace.me.start_count
 
-  name  = "coder-${data.coder_workspace_owner.me.name}-${lower(data.coder_workspace.me.name)}"
-  image = docker_image.workspace.image_id
+  name     = "coder-${data.coder_workspace_owner.me.name}-${lower(data.coder_workspace.me.name)}"
+  image    = docker_image.workspace.image_id
   hostname = data.coder_workspace.me.name
 
-  # s6-overlay treats Docker CMD as the main service, so /init still starts all
-  # image services and stops the container if the Coder agent exits.
+  # Set the command, not the entrypoint: the image's entrypoint starts all services,
+  # runs this command beside them, and stops the container when the Coder agent exits.
   command = [
     "/command/s6-setuidgid",
     "dev",
@@ -74,7 +110,14 @@ resource "docker_container" "workspace" {
     replace(coder_agent.main.init_script, "/localhost|127\\.0\\.0\\.1/", "host.docker.internal"),
   ]
 
-  env = ["CODER_AGENT_TOKEN=${coder_agent.main.token}"]
+  env = [
+    "CODER_AGENT_TOKEN=${coder_agent.main.token}",
+    "PASSWORD=${random_password.workspace.result}",
+  ]
+
+  networks_advanced {
+    name = docker_network.workspace[0].name
+  }
 
   host {
     host = "host.docker.internal"
@@ -90,44 +133,61 @@ resource "docker_container" "workspace" {
     container_path = "/home/dev"
     volume_name    = docker_volume.home.name
   }
+
+  volumes {
+    container_path = "/cache"
+    volume_name    = docker_volume.cache.name
+  }
 }
 
-resource "coder_app" "code-server" {
+# Shows the password on the workspace page in Coder, hidden until you reveal it.
+resource "coder_metadata" "workspace" {
+  count       = data.coder_workspace.me.start_count
+  resource_id = docker_container.workspace[0].id
+
+  item {
+    key       = "password"
+    value     = random_password.workspace.result
+    sensitive = true
+  }
+}
+
+resource "coder_app" "workspace" {
   agent_id     = coder_agent.main.id
-  slug         = "code"
-  display_name = "VS Code"
-  url          = "http://localhost:8080/code/"
-  subdomain    = false
+  slug         = "workspace"
+  display_name = "Workspace"
+  url          = "http://localhost:8080"
+  subdomain    = true
   share        = "owner"
+  open_in      = "tab"
 
   healthcheck {
-    url       = "http://localhost:8081/healthz"
+    url       = "http://localhost:8080/code/healthz"
     interval  = 10
     threshold = 3
   }
 }
 ```
 
-The app health check reaches code-server's loopback-only `/healthz` endpoint
-inside the workspace; port 8081 remains unexposed.
-
 The Coder provisioner needs its normal access to the target Docker daemon. The
 workspace container itself does not need the Docker socket, privileged mode, or
 extra Linux capabilities.
 
-## Access modes
+`full` includes JupyterLab. For a smaller workspace without it, use
+`platform-latest` or `code-latest`.
 
-### Browser IDE
+## Access
 
-Coder routes to code-server through its authenticated app proxy. Because the app
-is owner-only, code-server can remain passwordless in this mode. Set `PASSWORD`
-or `HASHED_PASSWORD` as defense in depth when your policy requires it.
+### Browser
 
-Alternatively, if your Coder instance supports port forwarding, access code-server directly through the Caddy proxy:
+Open **Workspace** on the workspace page in Coder. It shows the dashboard, with
+code-server at `/code/` and JupyterLab at `/lab`. Both ask for the password, which is
+on the same page under `password`; everyone who may view the workspace in Coder can
+read it there.
 
-```
-https://your-coder-instance/workspace-name/apps/code/
-```
+Keep the password, although Coder asks for a login as well. Coder's login does not
+protect the port inside the Docker host, and without a credential JupyterLab refuses
+Coder's host name. The [startup rule](architecture.md#startup-rule) has the details.
 
 ### Terminal
 
@@ -137,34 +197,13 @@ coder ssh <workspace-name>
 
 ### Port forwarding
 
-Forward the workspace proxy port to your local machine:
+This works without a wildcard access URL:
 
 ```bash
 coder port-forward <workspace-name> --tcp 8080:8080
 ```
 
-Then access locally:
-- `http://localhost:8080/code/` — code-server
-- `http://localhost:8080/lab` — JupyterLab
-- `http://localhost:8080/health` — proxy liveness
-
-## Single-port model
-
-The Caddy proxy on port 8080 is the only port you need to expose from the Coder template. All services are accessible via path-based routing through that single port.
-
-This simplifies Coder template configuration — one port, multiple services, no hostname dependencies.
-
-## Customization
-
-Choose the image flavor per workspace:
-
-```hcl
-resource "docker_image" "workspace" {
-  name = "ghcr.io/jo-cube/workspace:full-latest"
-}
-```
-
-Service defaults come from the image. Use `full` for JupyterLab.
+Then open `http://localhost:8080`.
 
 ## Licensing
 
