@@ -19,7 +19,8 @@ exec s6-setuidgid dev \
   /opt/uv-tools/jupyterlab/bin/python -P -c '
 import os, sys
 from jupyterlab.labapp import main
-token = os.environ["JUPYTER_TOKEN"]
+# Notebooks inherit this environment, and the token can be the workspace password.
+token = os.environ.pop("JUPYTER_TOKEN")
 # Jupyter strips one pair of quotes and would otherwise expand a leading "~".
 sys.argv.append("--IdentityProvider.token=" + (token and "\"%s\"" % token))
 sys.exit(main())' \
