@@ -52,8 +52,18 @@ jobs:
         run: docker buildx bake --print
 
   smoke:
-    runs-on: ubuntu-latest
+    # Branch rules require these checks by name: smoke (amd64) and smoke (arm64).
+    name: smoke (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
