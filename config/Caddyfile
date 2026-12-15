@@ -3,26 +3,31 @@
 }
 
 :8080 {
-	handle /health {
-		header Content-Type text/plain
-		respond "OK"
-	}
+	# route keeps file order, so a drop-in cannot take over a path handled above the import.
+	route {
+		handle /health {
+			header Content-Type text/plain
+			respond "OK"
+		}
 
-	@lab path /lab /lab/*
-	handle @lab {
-		reverse_proxy 127.0.0.1:8888
-	}
+		@lab path /lab /lab/*
+		handle @lab {
+			reverse_proxy 127.0.0.1:8888
+		}
 
-	handle /code {
-		redir /code/ 302
-	}
+		handle /code {
+			redir /code/ 302
+		}
 
-	handle_path /code/* {
-		reverse_proxy 127.0.0.1:8081
-	}
+		handle_path /code/* {
+			reverse_proxy 127.0.0.1:8081
+		}
 
-	handle {
-		root * /srv
-		file_server
+		import /etc/caddy/conf.d/*.caddy
+
+		handle {
+			root * /srv
+			file_server
+		}
 	}
 }
