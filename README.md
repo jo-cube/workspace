@@ -127,3 +127,9 @@ platform secret store.
 - [Architecture](docs/architecture.md)
 - [Coder integration](docs/coder.md)
 - [Releasing](docs/releasing.md)
+
+## Licence
+
+This repository is licensed under [Apache-2.0](LICENSE). The images bundle
+third-party tools that keep their own licences; `mc` in `platform` and `full`,
+for example, is AGPL-3.0.
