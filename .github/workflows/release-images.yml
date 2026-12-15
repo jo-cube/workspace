@@ -189,6 +189,8 @@ jobs:
     timeout-minutes: 10
     permissions:
       packages: write
+      id-token: write
+      attestations: write
     steps:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
@@ -207,12 +209,9 @@ jobs:
           merge-multiple: true
           path: ${{ runner.temp }}/release-digests
 
-      - name: Assemble and promote validated release indexes
+      - name: Assemble multi-platform indexes
         env:
           VERSION: ${{ needs.prepare.outputs.version }}
-          PRERELEASE: ${{ needs.prepare.outputs.prerelease }}
-          MAJOR: ${{ needs.prepare.outputs.major }}
-          MINOR_VERSION: ${{ needs.prepare.outputs.minor_version }}
         run: |
           set -euo pipefail
           for flavor in code platform full; do
@@ -221,12 +220,30 @@ jobs:
               digest="$(jq -er --arg flavor "$flavor" '.[$flavor]["containerimage.digest"]' "$RUNNER_TEMP/release-digests/$arch.json")"
               sources+=("$IMAGE@$digest")
             done
-            # Merge complete per-platform indexes, preserving provenance and SBOM manifests.
+            # Merge complete per-platform indexes, preserving their SBOM and build details.
             docker buildx imagetools create \
               --tag "$IMAGE:$flavor-candidate-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" \
               --metadata-file "$RUNNER_TEMP/$flavor-index.json" "${sources[@]}"
             digest="$(jq -er '."containerimage.descriptor".digest' "$RUNNER_TEMP/$flavor-index.json")"
+            echo "${digest#sha256:}  $IMAGE:$flavor-$VERSION" >> "$RUNNER_TEMP/indexes.txt"
+          done
 
+      - name: Sign the provenance of the indexes
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-checksums: ${{ runner.temp }}/indexes.txt
+
+      # Copying one index keeps its digest, so the release tags point to what was signed.
+      - name: Promote the signed indexes
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+          PRERELEASE: ${{ needs.prepare.outputs.prerelease }}
+          MAJOR: ${{ needs.prepare.outputs.major }}
+          MINOR_VERSION: ${{ needs.prepare.outputs.minor_version }}
+        run: |
+          set -euo pipefail
+          for flavor in code platform full; do
+            digest="$(jq -er '."containerimage.descriptor".digest' "$RUNNER_TEMP/$flavor-index.json")"
             tags=(--tag "$IMAGE:$flavor-$VERSION")
             if [ "$PRERELEASE" = false ]; then
               tags+=(--tag "$IMAGE:$flavor-$MINOR_VERSION" --tag "$IMAGE:$flavor-$MAJOR" --tag "$IMAGE:$flavor-latest")
