@@ -176,11 +176,10 @@ Steps run at every container start, so they must be safe to repeat.
   the container exits with status 1 and no service starts. If the workspace can
   work without the result, handle the error in the step and exit 0.
 - **A slow step makes startup look failed.** Nothing stops a slow step, but no
-  service answers until it ends. After about 70 seconds Docker reports the
-  container unhealthy and `just start` gives up. The container keeps running and
-  becomes healthy at a later check, once the step has ended. If a step needs
-  longer, set `healthcheck.start_period` for the service in `compose.yaml`, up
-  to the 120 seconds that `just start` waits.
+  service answers until it ends. `just start` gives up after 120 seconds, and
+  Docker reports the container unhealthy after about three minutes. The
+  container keeps running and becomes healthy at a later check, once the step
+  has ended.
 
 Give network access in a step a short timeout, or move the work into a service.
 
