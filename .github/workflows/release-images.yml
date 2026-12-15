@@ -167,7 +167,7 @@ jobs:
             set -eu
             trivy image --download-db-only --no-progress
             trivy image --download-java-db-only --no-progress
-            trivy image --image-src remote --platform "$2" \
+            trivy image --timeout 20m --image-src remote --platform "$2" \
               --skip-db-update --skip-java-db-update --no-progress \
               --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed "$1"
           ' sh "$FULL_IMAGE" "$DOCKER_DEFAULT_PLATFORM" > "$RUNNER_TEMP/vulnerabilities-${{ matrix.arch }}.txt"
