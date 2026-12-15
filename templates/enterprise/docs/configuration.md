@@ -117,7 +117,7 @@ Git user and repository configuration can override these defaults:
 
 ## Package registries
 
-Place non-secret configuration in `config/registry/`:
+Place endpoints and mirrors in `config/registry/`:
 
 ```
 config/registry/
@@ -129,7 +129,15 @@ config/registry/
 └── go.env.example
 ```
 
-Copy examples to real filenames when you want them active:
+Copy examples to real filenames when you want them active, and commit those
+files: CI builds from a clean checkout, so an ignored file would be missing from
+the image without an error.
+
+**Never put a token in them.** They are in Git and in the image. `.npmrc` can name
+a variable, as the example does: write `${NPM_TOKEN}` literally, and npm reads the
+variable when it runs. Set it in `runtime-config/config.env`, which reaches editor
+terminals and notebooks. A file that must contain a token belongs in `secrets/`; for
+example, set `NPM_CONFIG_USERCONFIG=/secrets/.npmrc`.
 
 ```bash
 cp config/registry/pip.conf.example config/registry/pip.conf
