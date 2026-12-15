@@ -58,7 +58,7 @@ status:
 
 # Run health checks inside the container
 doctor:
-    docker compose exec -T workspace bash /scripts/doctor.sh
+    docker compose exec -T workspace /bin/bash /scripts/doctor.sh
 
 # Check the proxy and every enabled browser service
 health:

@@ -1,6 +1,9 @@
 #!/bin/sh
 set -eu
 
+# Docker runs this as root with the image's PATH, which starts with directories that dev can write to.
+export PATH=/command:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+
 check() { curl --noproxy '*' -fsS --max-time 3 "$1" >/dev/null; }
 
 check http://127.0.0.1:8080/health

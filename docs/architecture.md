@@ -57,7 +57,17 @@ image, so a failed browser application cannot leave the container healthy.
 
 ### Users
 
-code-server and JupyterLab run as `dev`, Caddy as `caddy`.
+code-server and JupyterLab run as `dev`, Caddy as `caddy`. Root only starts and
+checks them, and does not trust what `dev` controls:
+
+- **Programs:** the image's `PATH` starts with tool directories that `dev` can
+  write to. The entrypoint therefore gives everything that s6-overlay starts a
+  fixed `PATH` of system directories, and returns the image's `PATH` to the
+  browser applications and to the container's command. The health check sets the
+  same fixed `PATH`.
+
+`dev` has passwordless `sudo`, so this is a boundary only where sudo is switched
+off, for example with Docker's `no-new-privileges` option.
 
 ## Routes
 
@@ -155,6 +165,11 @@ exec s6-setuidgid dev caddy respond --listen 127.0.0.1:9000 --body "$(cat /run/h
 Keep the empty `dependencies.d/base`: it makes the service wait for the startup
 steps.
 
+Services start with the [fixed `PATH`](#users), which has no language tools.
+Name such a program in full, for example `/opt/uv-tools/bin/ipython`, or set
+`PATH="$WORKSPACE_IMAGE_PATH"` after dropping to `dev`:
+`exec s6-setuidgid dev env PATH="$WORKSPACE_IMAGE_PATH" ipython`.
+
 > **Never create `/etc/s6-overlay/s6-rc.d/user`.** Older s6-overlay examples
 > enable services there. If that directory exists, s6-overlay ignores
 > `user-bundles.d` completely: Caddy, code-server, and JupyterLab do not start,
@@ -163,8 +178,9 @@ steps.
 
 ### Startup step
 
-Executable files in `/etc/cont-init.d/` run as root, one after another in name
-order, before any service starts. Ours is `00-fix-perms`; name yours
+Executable files in `/etc/cont-init.d/` run as root with the
+[fixed `PATH`](#users), one after another in name order, before any service
+starts. Ours is `00-fix-perms`; name yours
 `NN-<name>` with a higher number:
 
 ```sh
@@ -220,7 +236,7 @@ import glob pattern`.
 ### Health check
 
 Docker's health check runs every `/etc/workspace-health.d/*.sh` file with `sh`,
-as root, after our own probes. A non-zero exit makes the check fail:
+as root with the [fixed `PATH`](#users), after our own probes. A non-zero exit makes the check fail:
 
 ```sh
 curl --noproxy '*' -fsS --max-time 2 http://127.0.0.1:9000/ >/dev/null

@@ -1,8 +1,13 @@
-#!/usr/bin/env bash
+#!/bin/bash
 set -euo pipefail
 
 # doctor.sh — workspace health checks
 # Run inside the container or against a running compose service.
+
+# The tools live in directories that dev can write to, so root must not run them.
+if [ "$EUID" -eq 0 ]; then
+  exec /command/s6-setuidgid dev /usr/bin/env HOME=/home/dev USER=dev /bin/bash "$0"
+fi
 
 RED='\033[0;31m'
 GREEN='\033[0;32m'
@@ -85,9 +90,9 @@ echo ""
 echo "--- Filesystem ---"
 [ -d /workspace ] && pass "/workspace exists" || fail "/workspace missing"
 [ -d /cache ] && pass "/cache exists" || fail "/cache missing"
-/command/s6-setuidgid dev test -w /workspace && pass "/workspace writable by dev" || fail "/workspace not writable by dev"
-/command/s6-setuidgid dev test -w /home/dev && pass "/home/dev writable by dev" || fail "/home/dev not writable by dev"
-/command/s6-setuidgid dev test -w /cache && pass "/cache writable by dev" || fail "/cache not writable by dev"
+test -w /workspace && pass "/workspace writable by dev" || fail "/workspace not writable by dev"
+test -w /home/dev && pass "/home/dev writable by dev" || fail "/home/dev not writable by dev"
+test -w /cache && pass "/cache writable by dev" || fail "/cache not writable by dev"
 
 echo ""
 echo "=== Results: ${PASS} passed, ${FAIL} failed, ${WARN} warnings ==="

@@ -73,4 +73,5 @@ umask 077
 # s6-overlay keeps a copy of the container environment that every user could read. It is used only at boot.
 chmod 0700 /run/s6/basedir/env
 rm -f /run/workspace/app.env
+PATH="${WORKSPACE_IMAGE_PATH:-$PATH}"
 export -p > /run/workspace/app.env

@@ -57,6 +57,14 @@ touch /run/lifecycle-init-done
 EOF
 chmod +x "$TEST_DIR/init"
 
+IMAGE_PATH="$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$IMAGE" | sed -n 's/^PATH=//p')"
+mkdir "$TEST_DIR/dev-bin"
+for name in cat chmod chown curl find id mkdir sh sleep timeout; do
+  printf '#!/bin/sh\n/usr/bin/id -u >> "/tmp/lifecycle-ran-as-$(/usr/bin/id -u)"\nexec /usr/bin/%s "$@"\n' "$name" \
+    > "$TEST_DIR/dev-bin/$name"
+done
+chmod -R 0755 "$TEST_DIR/dev-bin"
+
 HOME_VOLUME="$(docker volume create --label "$TEST_LABEL")"
 CACHE_VOLUME="$(docker volume create --label "$TEST_LABEL")"
 
@@ -65,7 +73,8 @@ for phase in fresh reused; do
   CID="$(docker create --pull=never --label "$TEST_LABEL" --stop-timeout 10 \
     --health-interval 1s --health-start-period 1s --health-retries 1 \
     --mount "type=volume,src=$HOME_VOLUME,dst=/home/dev,volume-nocopy" \
-    --mount "type=volume,src=$CACHE_VOLUME,dst=/cache,volume-nocopy" "$IMAGE")"
+    --mount "type=volume,src=$CACHE_VOLUME,dst=/cache,volume-nocopy" \
+    -e "PATH=/opt/dev-bin:$IMAGE_PATH" "$IMAGE")"
   docker cp "$CID:/etc/cont-init.d/00-fix-perms" "$TEST_DIR/fix-perms"
   docker cp "$TEST_DIR/fix-perms" "$CID:/tmp/lifecycle-fix-perms"
   docker cp "$TEST_DIR/init" "$CID:/etc/cont-init.d/00-fix-perms"
@@ -76,6 +85,8 @@ for phase in fresh reused; do
     chmod +x "$TEST_DIR/finish"
     docker cp "$TEST_DIR/finish" "$CID:/etc/s6-overlay/s6-rc.d/$service/finish"
   done
+  # Programs that dev owns come first in PATH, as in platform and full. Each records who runs it.
+  docker cp "$TEST_DIR/dev-bin" "$CID:/opt/"
   docker start "$CID" >/dev/null
   wait_until docker exec "$CID" test -e /run/lifecycle-init-waiting
 
@@ -99,10 +110,17 @@ for phase in fresh reused; do
       test -w "$path"
     done'
   echo "  Initialization ordered; enabled applications healthy; persistent directories writable"
+
+  # docker exec uses the image's PATH, so name these programs in full.
+  if docker exec "$CID" /usr/bin/test -e /tmp/lifecycle-ran-as-0; then
+    echo "Root ran a program from a directory that dev controls" >&2
+    exit 1
+  fi
+  docker exec "$CID" /usr/bin/test -e /tmp/lifecycle-ran-as-1000
   docker exec "$CID" /bin/sh -eu -c '
     pid="$(/command/s6-svstat -o pid /run/service/caddy)"
     test "$(/usr/bin/stat -c %U "/proc/$pid")" = caddy'
-  echo "  Caddy runs as its own user"
+  echo "  Root uses only its own programs; Caddy runs as its own user"
 
   if [ "$phase" = fresh ]; then
     docker exec --user dev "$CID" sh -eu -c '
