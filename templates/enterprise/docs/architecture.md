@@ -56,7 +56,6 @@ steps:
     run: |
       install -m 0644 "$CI_TRUST_BUNDLE" config/ca-certificates/root-ca.crt
       REGISTRY=registry.internal.example.com/workspace \
-        BASE_IMAGE=ghcr.io/jo-cube/workspace:platform-latest \
         docker buildx bake enterprise --push
 ```
 

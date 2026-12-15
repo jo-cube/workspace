@@ -7,13 +7,37 @@ Set non-secret image selection in `.env`:
 ```dotenv
 REGISTRY=registry.internal.example.com/workspace
 TAG=latest
-BASE_IMAGE=ghcr.io/jo-cube/workspace:platform-latest
 ```
 
 The Just commands load this file for both Bake and Compose. Exported variables
 take precedence. `just build` builds `${REGISTRY}:${TAG}` from `BASE_IMAGE`;
 `just pull` downloads it; `just start` waits for it to be healthy, building only
 if it is missing locally. `just up` always rebuilds before starting.
+
+### Pin the base image
+
+The default in the `Dockerfile` follows `platform-latest`, so two builds can
+start from different images. For real use, pin a release:
+
+1. Check that the release comes from its repository's release workflow. Releases
+   from `2.0.0` on are signed; the command needs the [GitHub CLI](https://cli.github.com)
+   and prints the digest:
+
+   ```bash
+   gh attestation verify oci://ghcr.io/jo-cube/workspace:platform-<version> \
+     --repo jo-cube/workspace \
+     --signer-workflow jo-cube/workspace/.github/workflows/release-images.yml
+   ```
+
+2. Put the version and that digest in the `Dockerfile`, and commit it:
+
+   ```dockerfile
+   ARG BASE_IMAGE=ghcr.io/jo-cube/workspace:platform-<version>@sha256:<digest>
+   ```
+
+Docker uses the digest; the version is for the reader. To update, repeat both
+steps. `BASE_IMAGE` in `.env` or the environment overrides the pin: use it to try
+another base, not to pin, because `.env` is not in Git and CI would not see it.
 
 ## CA certificates
 

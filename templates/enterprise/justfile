@@ -3,7 +3,6 @@ set dotenv-command := "if [ -f .env ]; then cat .env; fi"
 set positional-arguments
 set shell := ["sh", "-eu", "-c"]
 
-export BASE_IMAGE := if env("BASE_IMAGE", "") == "" { "ghcr.io/jo-cube/workspace:platform-latest" } else { env("BASE_IMAGE") }
 export REGISTRY := if env("REGISTRY", "") == "" { "registry.internal.example.com/workspace" } else { env("REGISTRY") }
 export TAG := if env("TAG", "") == "" { "latest" } else { env("TAG") }
 

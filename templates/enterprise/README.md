@@ -16,7 +16,7 @@ just shell
 # Rebuild and start
 just up
 
-# Build with a different supported base
+# Build once with a different supported base
 BASE_IMAGE=ghcr.io/jo-cube/workspace:full-latest just build
 ```
 
@@ -56,7 +56,8 @@ just reset              # remove home/cache volumes, keep workspace files
 and honor exported shell overrides. Set `REGISTRY` (the complete enterprise
 image repository), `TAG`, and `BASE_IMAGE` there; the selected runtime image is
 `${REGISTRY}:${TAG}`. To use a published enterprise image, run `just pull` then
-`just start`. `BASE_IMAGE` is used only when building the overlay.
+`just start`. `BASE_IMAGE` is used only when building the overlay;
+[pin it](docs/configuration.md#pin-the-base-image) for real use.
 
 ## Configuration
 
