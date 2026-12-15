@@ -52,7 +52,7 @@ RUN --mount=type=cache,target=/cache/go/pkg/mod,sharing=locked \
 COPY --from=mc-bin /usr/bin/mc /usr/local/bin/mc
 
 # websocat
-ARG WEBSOCAT_VERSION=1.14.1
+ARG WEBSOCAT_VERSION=1.14.2
 RUN set -eux; \
     source /etc/arch-env; \
     curl -fsSL "https://github.com/vi/websocat/releases/download/v${WEBSOCAT_VERSION}/websocat.${MUSL_ARCH}" \
@@ -60,8 +60,8 @@ RUN set -eux; \
     chmod +x /usr/local/bin/websocat
 
 # kubectl + helm
-ARG KUBECTL_VERSION=v1.37.2
-ARG HELM_VERSION=v4.3.1
+ARG KUBECTL_VERSION=v1.37.4
+ARG HELM_VERSION=v4.3.3
 RUN set -eux; \
     cd /tmp; \
     curl -fsSL --retry 5 --retry-all-errors --retry-delay 2 --remove-on-error \
