@@ -12,6 +12,13 @@
 		@foreign_host expression `"{$WORKSPACE_ACCESS:closed}" == "localhost" && !host("localhost", "127.0.0.1", "::1")`
 		respond @foreign_host "This workspace has no login, so it answers only to localhost. Set PASSWORD to use another host name." 403
 
+		# The applications check WebSocket origins themselves.
+		@cross_site {
+			header Sec-Fetch-Site cross-site
+			not method GET HEAD
+		}
+		respond @cross_site "Cross-site request refused." 403
+
 		handle /health {
 			header Content-Type text/plain
 			respond "OK"

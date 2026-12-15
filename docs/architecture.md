@@ -66,6 +66,9 @@ image, so a failed browser application cannot leave the container healthy.
 
 Downstream images can [add routes](#route).
 
+Caddy refuses cross-site browser requests (`Sec-Fetch-Site: cross-site`) with
+any method other than `GET` and `HEAD`, on every route.
+
 ## Startup rule
 
 Whoever reaches the editor or JupyterLab without a login has a shell. At every
@@ -193,8 +196,8 @@ handle /hello {
 }
 ```
 
-- **A route has no login.** The [startup rule](#startup-rule) covers your route
-  too, but Caddy never asks for a credential: anyone who
+- **A route has no login.** The [startup rule](#startup-rule) and the cross-site
+  check cover your route too, but Caddy never asks for a credential: anyone who
   can reach port 8080 can use the route. The service behind it must check access
   itself, including the `Origin` of WebSocket connections. Its pages also share
   an origin with code-server and JupyterLab, so serve only content you trust.

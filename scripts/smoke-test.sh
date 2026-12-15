@@ -188,6 +188,10 @@ test_access() {
     expect_status "localhost: refuses a foreign host name on $path" 403 "$localhost" \
       -H 'Host: rebound.example.com:8080' "http://127.0.0.1:8080$path"
   done
+  expect_status "cross-site change is refused" 403 "$localhost" \
+    -X POST -H 'Sec-Fetch-Site: cross-site' http://127.0.0.1:8080/code/proxy/8081/healthz
+  expect_status "cross-site navigation is allowed" 200 "$localhost" \
+    -H 'Sec-Fetch-Site: cross-site' 'http://127.0.0.1:8080/code/?folder=/workspace'
   docker rm -f "$localhost" "$open" >/dev/null
 }
 
@@ -326,6 +330,8 @@ test_overlay_hooks() {
   fi
   expect_status "overlay route refuses a foreign host name" 403 "$cid" \
     -H 'Host: rebound.example.com' http://127.0.0.1:8080/hello
+  expect_status "overlay route refuses a cross-site change" 403 "$cid" \
+    -X POST -H 'Sec-Fetch-Site: cross-site' http://127.0.0.1:8080/hello
   if docker exec "$cid" sh -euc '
     test "$(curl --noproxy "*" -fsS --max-time 5 http://127.0.0.1:8080/health)" = OK
     curl --noproxy "*" -fsS --max-time 5 http://127.0.0.1:8080/code/healthz | jq -e .status
