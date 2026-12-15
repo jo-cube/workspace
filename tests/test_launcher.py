@@ -191,6 +191,28 @@ class LauncherTests(unittest.TestCase):
                 if not enterprise:
                     self.assertEqual(call["env"]["FLAVOR"], "full")
 
+    def test_reset_without_confirmation_deletes_nothing(self):
+        for enterprise, recipe in ((False, "reset"), (False, "reset-workspace"), (True, "reset")):
+            for answer in ("", "\n", "n\n"):
+                with self.subTest(enterprise=enterprise, recipe=recipe, answer=answer):
+                    project = self.project(enterprise)
+                    (project / "workspace").mkdir(exist_ok=True)
+                    (project / "workspace/notes").write_text("mine")
+                    self.assertNotEqual(self.run_just(project, recipe, stdin=answer).returncode, 0)
+                    self.assertEqual(self.calls(), [])
+                    self.assertTrue((project / "workspace/notes").exists())
+
+    def test_one_confirmation_or_yes_resets(self):
+        for enterprise, recipe in ((False, "reset"), (False, "reset-workspace"), (True, "reset")):
+            for args, answer in (((recipe,), "y\n"), (("--yes", recipe), "")):
+                with self.subTest(enterprise=enterprise, args=args):
+                    project = self.project(enterprise)
+                    (project / "workspace").mkdir(exist_ok=True)
+                    (project / "workspace/notes").write_text("mine")
+                    self.assert_success(self.run_just(project, *args, stdin=answer))
+                    self.assertEqual([c["args"] for c in self.calls()], [["compose", "down", "-v"]])
+                    self.assertEqual((project / "workspace/notes").exists(), recipe == "reset")
+
     def test_exec_preserves_arguments_stdin_and_exit_code(self):
         for enterprise in (False, True):
             with self.subTest(enterprise=enterprise):

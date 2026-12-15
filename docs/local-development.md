@@ -124,6 +124,8 @@ just reset             # remove home/cache volumes, preserve project files
 just reset-workspace   # also delete ./workspace contents
 ```
 
+Both reset commands ask first. In a script, confirm with `just --yes reset`.
+
 ## Health and validation
 
 ```bash

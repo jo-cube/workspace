@@ -49,7 +49,7 @@ just exec git status    # run as dev; stdin and exit status pass through
 just status             # container state and Docker health
 just health             # proxy and enabled browser services
 just doctor             # tools, services, and filesystem checks
-just reset              # remove home/cache volumes, keep workspace files
+just reset              # remove home/cache volumes, keep workspace files; asks first
 ```
 
 `just start` and `just up` wait for service readiness. All commands load `.env`

@@ -31,6 +31,8 @@ This covers plain `docker run`, Kubernetes, Coder, and an older copy of our
   Only the release workflow publishes our images. `docker builder prune` deletes the
   build cache, for every project on your machine. The enterprise template keeps
   `just push`.
+- **`just reset` and `just reset-workspace` ask before they delete data.** In a script,
+  use `just --yes reset`. This applies to the enterprise template's `just reset` too.
 
 ### You set a password or token
 
