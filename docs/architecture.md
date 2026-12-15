@@ -55,6 +55,10 @@ Disabled optional services idle without exposing a port.
 Docker health status probes Caddy and every service enabled for the selected
 image, so a failed browser application cannot leave the container healthy.
 
+### Users
+
+code-server and JupyterLab run as `dev`, Caddy as `caddy`.
+
 ## Routes
 
 ```text
@@ -200,6 +204,8 @@ handle /hello {
   can reach port 8080 can use the route. The service behind it must check access
   itself, including the `Origin` of WebSocket connections. Its pages also share
   an origin with code-server and JupyterLab, so serve only content you trust.
+- Caddy runs as the user `caddy`. It must be able to read the route files and
+  anything they serve; it cannot read `/home/dev`.
 - The first match wins, in file-name order and then in order within the file.
   Put `/hello/admin/*` before `/hello/*`.
 - Our routes come first, so a `handle` block cannot override them. Directives

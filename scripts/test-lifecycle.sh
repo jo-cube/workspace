@@ -99,6 +99,10 @@ for phase in fresh reused; do
       test -w "$path"
     done'
   echo "  Initialization ordered; enabled applications healthy; persistent directories writable"
+  docker exec "$CID" /bin/sh -eu -c '
+    pid="$(/command/s6-svstat -o pid /run/service/caddy)"
+    test "$(/usr/bin/stat -c %U "/proc/$pid")" = caddy'
+  echo "  Caddy runs as its own user"
 
   if [ "$phase" = fresh ]; then
     docker exec --user dev "$CID" sh -eu -c '

@@ -10,6 +10,9 @@ LABEL org.opencontainers.image.source="https://github.com/jo-cube/workspace" \
 ENV STARSHIP_CONFIG=/etc/starship.toml \
     PYTHONDONTWRITEBYTECODE=1
 
+RUN useradd --system --home-dir /var/lib/caddy --shell /usr/sbin/nologin caddy \
+    && install -d -o caddy -g caddy -m 0700 /var/lib/caddy
+
 COPY config/s6/ /etc/s6-overlay/s6-rc.d/
 RUN chmod +x /etc/s6-overlay/s6-rc.d/caddy/run \
     /etc/s6-overlay/s6-rc.d/code-server/run \
@@ -26,8 +29,9 @@ RUN chmod +x /scripts/*.sh
 # Drop-in directories for downstream images; see docs/architecture.md
 RUN mkdir -p /etc/caddy/conf.d /etc/workspace-health.d
 
-COPY config/Caddyfile /etc/caddy/Caddyfile
-COPY config/index.html /srv/index.html
+# Caddy reads both as its own user, whatever the modes in the checkout.
+COPY --chmod=0644 config/Caddyfile /etc/caddy/Caddyfile
+COPY --chmod=0644 config/index.html /srv/index.html
 COPY config/profile.d/workspace.sh /etc/profile.d/workspace.sh
 COPY config/starship.toml /etc/starship.toml
 COPY config/zsh/zshrc /etc/zsh/zshrc
