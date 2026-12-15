@@ -68,6 +68,22 @@ An explicit flavor argument overrides `FLAVOR`; exported variables override
 `.env`. Direct Bake invocations use exported variables, so use `just build`
 when you want `.env` selection applied.
 
+## Verify an image
+
+Releases from `v2.0.0` on carry signed provenance. This command checks that an
+image was published by this repository's release workflow:
+
+```bash
+gh attestation verify oci://ghcr.io/jo-cube/workspace:full-2.0.0 \
+  --repo jo-cube/workspace \
+  --signer-workflow jo-cube/workspace/.github/workflows/release-images.yml
+```
+
+It needs the [GitHub CLI](https://cli.github.com), logged in to any account, and
+fails if the image has no valid signature. Tags can move: to run exactly what you
+checked, use the digest that the command prints, as
+`ghcr.io/jo-cube/workspace@sha256:…`.
+
 ## Internal build layers
 
 The Bake graph uses `base-core`, `code-core`, `polyglot-core`,
