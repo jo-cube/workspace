@@ -109,6 +109,10 @@ Image dotfiles seed a new home volume once; image updates preserve user edits.
 Image-owned runtimes live outside `/home/dev`, so they remain available when
 switching flavors or reusing volumes.
 
+Compose limits the workspace to 4096 processes and threads, so runaway code
+cannot take down the Docker host. Raise `pids_limit` in `compose.yaml` if you
+need more.
+
 `just start` makes the workspace bind root writable for the fixed `dev` user.
 This assumes a trusted single-user host; use a deployment-specific UID or
 mount policy on a multi-user host.
