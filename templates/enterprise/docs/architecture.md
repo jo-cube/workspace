@@ -42,6 +42,9 @@ managed enterprise defaults belong under `/etc` so image updates can apply them.
 
 Add enterprise tools with the smallest practical Dockerfile install step.
 
+Add services, startup steps, browser routes, and health checks as drop-in
+files; see [Extending the image](https://github.com/jo-cube/workspace/blob/main/docs/architecture.md#extending-the-image).
+
 ## CI/CD pattern
 
 ```yaml

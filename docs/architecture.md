@@ -63,9 +63,136 @@ image, so a failed browser application cannot leave the container healthy.
 /lab, /lab/*      JupyterLab
 ```
 
+Downstream images can [add routes](#route).
+
 Compose publishes Caddy to host loopback by default. Passwordless operation is
 for a trusted single-user loopback boundary or an authenticated workspace
 proxy.
+
+## Extending the image
+
+A downstream image built `FROM` one of ours adds services, startup steps,
+routes, and health checks as new files; it never edits or replaces ours. Keep
+them in a directory that mirrors `/etc`. This example uses all four hooks:
+
+```text
+Dockerfile
+etc/
+├── caddy/conf.d/hello.caddy
+├── cont-init.d/50-hello
+├── s6-overlay/
+│   ├── s6-rc.d/hello/
+│   │   ├── dependencies.d/base          (empty)
+│   │   ├── run
+│   │   └── type
+│   └── user-bundles.d/user/contents.d/
+│       └── hello                        (empty)
+└── workspace-health.d/hello.sh
+```
+
+```dockerfile
+ARG BASE_IMAGE
+FROM ${BASE_IMAGE}
+
+COPY --chmod=0755 etc/ /etc/
+RUN caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+```
+
+`--chmod=0755` makes the scripts executable. It also keeps `/etc` readable:
+without it, `COPY` gives existing directories the modes from the build host.
+
+[`tests/fixtures/overlay/`](../tests/fixtures/overlay/) holds this example, and
+the smoke test builds and runs it.
+
+### Service
+
+`s6-rc.d/<name>/` defines the service, and the empty file
+`user-bundles.d/user/contents.d/<name>` enables it. `type` contains `longrun`.
+`run` must stay in the foreground; s6 restarts it when it exits. It starts as
+root, so drop to `dev` unless the service needs root:
+
+```sh
+#!/bin/sh
+export HOME=/home/dev
+exec s6-setuidgid dev caddy respond --listen 127.0.0.1:9000 --body "$(cat /run/hello/message)"
+```
+
+Keep the empty `dependencies.d/base`: it makes the service wait for the startup
+steps.
+
+> **Never create `/etc/s6-overlay/s6-rc.d/user`.** Older s6-overlay examples
+> enable services there. If that directory exists, s6-overlay ignores
+> `user-bundles.d` completely: Caddy, code-server, and JupyterLab do not start,
+> and the only hint is a deprecation warning in the log. Images up to `v1.5.1`
+> contain the directory, so these hooks need a later base image.
+
+### Startup step
+
+Executable files in `/etc/cont-init.d/` run as root, one after another in name
+order, before any service starts. Ours is `00-fix-perms`; name yours
+`NN-<name>` with a higher number:
+
+```sh
+#!/bin/sh
+set -eu
+mkdir -p /run/hello
+echo "hello from the overlay" > /run/hello/message
+```
+
+Steps run at every container start, so they must be safe to repeat.
+
+- **A failing step stops the container.** The remaining steps still run, then
+  the container exits with status 1 and no service starts. If the workspace can
+  work without the result, handle the error in the step and exit 0.
+- **A slow step makes startup look failed.** Nothing stops a slow step, but no
+  service answers until it ends. After about 70 seconds Docker reports the
+  container unhealthy and `just start` gives up. The container keeps running and
+  becomes healthy at a later check, once the step has ended. If a step needs
+  longer, set `healthcheck.start_period` for the service in `compose.yaml`, up
+  to the 120 seconds that `just start` waits.
+
+Give network access in a step a short timeout, or move the work into a service.
+
+### Route
+
+Files matching `/etc/caddy/conf.d/*.caddy` are included in the `:8080` site
+after our routes and before the dashboard. Use `handle` blocks, not site
+blocks:
+
+```caddyfile
+handle /hello {
+	reverse_proxy 127.0.0.1:9000
+}
+```
+
+- **A route has no login.** Caddy only forwards requests, so anyone who can
+  reach port 8080 can use the route. The service behind it must check access
+  itself. Its pages also share an origin with code-server and JupyterLab, so
+  serve only content you trust.
+- The first match wins, in file-name order and then in order within the file.
+  Put `/hello/admin/*` before `/hello/*`.
+- Our routes come first, so a `handle` block cannot override them. Directives
+  outside a `handle` apply to every request that nothing before them answered,
+  including the dashboard.
+- An error in any file stops Caddy, and with it all browser access. The
+  `caddy validate` line above turns that into a failed build.
+
+Without any route files, Caddy logs the harmless warning `No files matching
+import glob pattern`.
+
+### Health check
+
+Docker's health check runs every `/etc/workspace-health.d/*.sh` file with `sh`,
+as root, after our own probes. A non-zero exit makes the check fail:
+
+```sh
+curl --noproxy '*' -fsS --max-time 2 http://127.0.0.1:9000/ >/dev/null
+```
+
+Each file is stopped after 5 seconds and then counts as failed. All probes
+together share Docker's 10-second limit, so keep them fast. The name of a
+failed file is in `docker inspect` under `State.Health.Log`, and in the output
+of `just health`.
 
 ## Build system
 
