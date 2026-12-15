@@ -68,14 +68,6 @@ health:
     @docker compose exec -T workspace /scripts/healthcheck.sh
     @echo "workspace healthy"
 
-# Push a specific flavor to registry
-push target=flavor: (_validate-flavor target)
-    docker buildx bake "$1" --push
-
-# Push all images to registry
-push-all:
-    docker buildx bake all --push
-
 # Reset runtime data, keep build cache
 reset:
     docker compose down -v
@@ -84,13 +76,6 @@ reset:
 reset-workspace: reset
     mkdir -p workspace
     find workspace -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
-
-# Remove Docker build cache
-clean-build-cache:
-    docker builder prune -f
-
-# Remove runtime data and Docker build cache
-clean: reset clean-build-cache
 
 _validate-flavor target:
     @case "$1" in code|platform|full) ;; *) echo "Unsupported flavor: $1 (expected code, platform, or full)" >&2; exit 1 ;; esac

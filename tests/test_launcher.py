@@ -170,7 +170,7 @@ class LauncherTests(unittest.TestCase):
 
     def test_invalid_flavors_never_reach_docker_or_the_shell(self):
         project = self.project()
-        for recipe in ("start", "up", "build", "pull", "push"):
+        for recipe in ("start", "up", "build", "pull"):
             for flavor in ("all", "code-core", "full; touch injected", "$(touch injected)"):
                 with self.subTest(recipe=recipe, flavor=flavor):
                     result = self.run_just(project, recipe, flavor)

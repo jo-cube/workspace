@@ -27,6 +27,10 @@ This covers plain `docker run`, Kubernetes, Coder, and an older copy of our
 - **`just start` downloads a missing image instead of building it.** To run your own
   changes, use `just up`, or `just build` before `just start`. The enterprise template
   still builds.
+- **`just push`, `just push-all`, `just clean`, and `just clean-build-cache` are gone.**
+  Only the release workflow publishes our images. `docker builder prune` deletes the
+  build cache, for every project on your machine. The enterprise template keeps
+  `just push`.
 
 ### You set a password or token
 

@@ -122,8 +122,6 @@ mount policy on a multi-user host.
 just down              # stop, preserve all data
 just reset             # remove home/cache volumes, preserve project files
 just reset-workspace   # also delete ./workspace contents
-just clean-build-cache # prune Docker build cache
-just clean             # reset volumes and prune build cache
 ```
 
 ## Health and validation
