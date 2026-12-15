@@ -20,7 +20,22 @@ PASS=0
 FAIL=0
 
 pass() { echo -e "  ${GREEN}✓${NC} $1"; ((PASS += 1)); }
-fail() { echo -e "  ${RED}✗${NC} $1"; ((FAIL += 1)); }
+
+# Report a failure and, if given, the output that explains it.
+fail() {
+  echo -e "  ${RED}✗${NC} $1"
+  ((FAIL += 1))
+  [ -z "${2:-}" ] || show_output <<< "$2"
+}
+
+# Print the last lines of some output, without the values of passwords and tokens.
+show_output() {
+  local -x LC_ALL=C
+  sed -E -e 's/(generated for this start: ).*/\1[hidden]/' \
+    -e 's/(([Pp]assword|PASSWORD|[Tt]oken|TOKEN)["'\'']?[=:] *).*/\1[hidden]/' \
+    -e 's/^/      /' | tail -n 20 | cut -c 1-300
+}
+
 header() { echo -e "\n${BOLD}=== $1 ===${NC}"; }
 
 image_for() {
@@ -36,24 +51,24 @@ build_flavors() {
 }
 
 run_check() {
-  local image="$1" desc="$2"
+  local image="$1" desc="$2" out
   shift 2
-  if docker run --rm --label "$SMOKE_LABEL" --user dev --entrypoint /bin/sh "$image" -lc "$*" &>/dev/null; then
+  if out="$(docker run --rm --label "$SMOKE_LABEL" --user dev --entrypoint /bin/sh "$image" -lc "$*" 2>&1)"; then
     pass "$desc"
   else
-    fail "$desc"
+    fail "$desc" "$out"
   fi
 }
 
 run_home_check() {
-  local image="$1" desc="$2"
+  local image="$1" desc="$2" out
   shift 2
-  if docker run --rm --label "$SMOKE_LABEL" --user dev \
+  if out="$(docker run --rm --label "$SMOKE_LABEL" --user dev \
     --mount "type=volume,src=${SMOKE_HOME_VOLUME},dst=/home/dev" \
-    --entrypoint /bin/sh "$image" -lc "$*" &>/dev/null; then
+    --entrypoint /bin/sh "$image" -lc "$*" 2>&1)"; then
     pass "$desc"
   else
-    fail "$desc"
+    fail "$desc" "$out"
   fi
 }
 
@@ -64,7 +79,7 @@ run_version() {
   if out=$(docker run --rm --label "$SMOKE_LABEL" --user dev --entrypoint /bin/sh "$image" -lc "$*" 2>&1); then
     pass "$desc: ${out%%$'\n'*}"
   else
-    fail "$desc"
+    fail "$desc" "$out"
   fi
 }
 
@@ -150,7 +165,7 @@ test_code_auth() {
     if wait_for_url "$cid" http://127.0.0.1:8080/code/login && check_code_login "$cid" "$expected" "$rejected"; then
       pass "code-server accepts the intended $scenario credential and rejects the alternative"
     else
-      fail "code-server $scenario credential precedence"
+      fail "code-server $scenario credential precedence" "$(docker logs "$cid" 2>&1)"
     fi
     docker rm -f "$cid" >/dev/null
   done
@@ -163,7 +178,7 @@ test_access() {
   open="$(docker run -d --label "$SMOKE_LABEL" -e WORKSPACE_ALLOW_NO_AUTH=true "$img")"
   for cid in "$localhost" "$open"; do
     wait_for_url "$cid" http://127.0.0.1:8081/healthz && wait_for_url "$cid" http://127.0.0.1:8080/health ||
-      fail "workspace without a login starts"
+      fail "workspace without a login starts" "$(docker logs "$cid" 2>&1)"
   done
 
   expect_status "closed: refuses a neighbour container" refused "$open" "http://$(container_ip "$closed"):8080/health"
@@ -174,7 +189,7 @@ test_access() {
     grep -q 'port 8080 is closed' <<< "$log"; then
     pass "closed: the log and the launcher notice say why"
   else
-    fail "closed: the log and the launcher notice say why"
+    fail "closed: the log and the launcher notice say why" "$log"
   fi
 
   expect_status "open: serves a neighbour container" 200 "$localhost" \
@@ -225,7 +240,7 @@ test_jupyter_auth() {
       -e "$1" -e WORKSPACE_CONFIG_FILE=/etc/workspace-test.env "$img")"
     docker cp "$SMOKE_DIR/jupyter.env" "$cid:/etc/workspace-test.env"
     docker start "$cid" >/dev/null
-    wait_for_url "$cid" http://127.0.0.1:8888/lab || fail "Jupyter starts ($scenario)"
+    wait_for_url "$cid" http://127.0.0.1:8888/lab || fail "Jupyter starts ($scenario)" "$(docker logs "$cid" 2>&1)"
     if [ "$scenario" = none ]; then
       expect_status "Jupyter needs no login on loopback" 200 "$cid" http://127.0.0.1:8080/lab/api/kernelspecs
       docker rm -f "$cid" >/dev/null
@@ -243,7 +258,7 @@ test_jupyter_auth() {
     ' sh "$expected" "$rejected"; then
       pass "Jupyter accepts the intended $scenario credential and rejects missing/incorrect tokens"
     else
-      fail "Jupyter $scenario credential"
+      fail "Jupyter $scenario credential" "$(docker logs "$cid" 2>&1)"
     fi
     docker top "$cid" -eo pid,args > "$SMOKE_DIR/processes"
     if grep -qF -- "$expected" "$SMOKE_DIR/processes"; then
@@ -318,7 +333,7 @@ test_overlay_hooks() {
   if wait_for_health "$cid"; then
     pass "overlay container is healthy"
   else
-    fail "overlay container is healthy"
+    fail "overlay container is healthy" "$(docker logs "$cid" 2>&1)"
   fi
   log="$(docker logs "$cid" 2>&1)"
   if awk '/cont-init: info: running .*\/50-hello$/ { if (started) exit 1; runs++ }
@@ -326,13 +341,13 @@ test_overlay_hooks() {
       END { exit !(runs == 1 && started == 4) }' <<< "$log"; then
     pass "startup step runs once, before every service"
   else
-    fail "startup step runs once, before every service"
+    fail "startup step runs once, before every service" "$log"
   fi
   # The service replies with the message that the startup step wrote.
   if [ "$(docker exec "$cid" curl --noproxy '*' -fsS --max-time 5 http://127.0.0.1:8080/hello)" = "hello from the overlay" ]; then
     pass "overlay route reaches the overlay service"
   else
-    fail "overlay route reaches the overlay service"
+    fail "overlay route reaches the overlay service" "$(docker logs "$cid" 2>&1)"
   fi
   expect_status "overlay route refuses a foreign host name" 403 "$cid" \
     -H 'Host: rebound.example.com' http://127.0.0.1:8080/hello
@@ -344,7 +359,7 @@ test_overlay_hooks() {
   ' >/dev/null; then
     pass "overlay snippet cannot take over a built-in route"
   else
-    fail "overlay snippet cannot take over a built-in route"
+    fail "overlay snippet cannot take over a built-in route" "$(docker logs "$cid" 2>&1)"
   fi
   docker exec "$cid" /command/s6-svc -wD -T 10000 -d /run/service/hello
   for _ in {1..15}; do
@@ -377,22 +392,22 @@ test_code() {
   if wait_for_url "$cid" http://127.0.0.1:8080/health; then
     pass "Caddy health endpoint responding"
   else
-    fail "Caddy health endpoint responding"
+    fail "Caddy health endpoint responding" "$(docker logs "$cid" 2>&1)"
   fi
   if wait_for_health "$cid"; then
     pass "Docker healthcheck reports healthy"
   else
-    fail "Docker healthcheck reports healthy"
+    fail "Docker healthcheck reports healthy" "$(docker logs "$cid" 2>&1)"
   fi
   if docker exec "$cid" curl --noproxy '*' -fsS --max-time 5 http://127.0.0.1:8081/healthz &>/dev/null; then
     pass "code-server health endpoint responding"
   else
-    fail "code-server health endpoint responding"
+    fail "code-server health endpoint responding" "$(docker logs "$cid" 2>&1)"
   fi
   if docker exec "$cid" sh -lc "curl -fsS http://127.0.0.1:8080/ | grep -q 'Code Server'" &>/dev/null; then
     pass "static dashboard responding"
   else
-    fail "static dashboard responding"
+    fail "static dashboard responding" "$(docker logs "$cid" 2>&1)"
   fi
   test_access "$img" "$cid"
   docker rm -f "$cid" &>/dev/null || true
@@ -473,7 +488,7 @@ test_full() {
   SMOKE_HOME_VOLUME="$(docker volume create --label "$SMOKE_LABEL")"
   docker run --rm --label "$SMOKE_LABEL" \
     --mount "type=volume,src=${SMOKE_HOME_VOLUME},dst=/home/dev,volume-nocopy" \
-    --entrypoint /bin/sh "$img" -c 'chown 1000:1000 /home/dev && touch /home/dev/existing-home' &>/dev/null
+    --entrypoint /bin/sh "$img" -c 'chown 1000:1000 /home/dev && touch /home/dev/existing-home' >/dev/null
 
   run_home_check "$img" "Existing home remains intact" test -f /home/dev/existing-home
   run_home_check "$img" "Python survives an existing home" "python -c 'assert 2 + 2 == 4' && test \"\$(uv python dir)\" = /opt/uv-python"
@@ -499,7 +514,7 @@ cleanup() {
   trap '' HUP INT TERM
   containers="$(docker ps -aq --filter "label=$SMOKE_LABEL")" || status=1
   for container in $containers; do
-    if [ "$status" -ne 0 ]; then docker logs "$container" >&2 || true; fi
+    if [ "$status" -ne 0 ]; then show_output <<< "$(docker logs "$container" 2>&1)" >&2; fi
     docker rm -f "$container" >/dev/null || status=1
   done
   volumes="$(docker volume ls -q --filter "label=$SMOKE_LABEL")" || status=1
