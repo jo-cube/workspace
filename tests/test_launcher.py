@@ -51,7 +51,7 @@ class LauncherTests(unittest.TestCase):
             ("JUST_", "COMPOSE_", "TEST_")) and k not in
             ("REGISTRY", "TAG", "FLAVOR", "BASE_IMAGE", "WORKSPACE_PORT",
              "WORKSPACE_BIND_ADDRESS", "WORKSPACE_ALLOW_NO_AUTH", "PASSWORD", "HASHED_PASSWORD",
-             "JUPYTER_TOKEN", "WORKSPACE_CONFIG_FILE", "PUBLISH", "CACHE_FROM")}
+             "JUPYTER_TOKEN", "WORKSPACE_CONFIG_FILE", "PUBLISH")}
         self.env["TEST_DOCKER_LOG"] = str(self.log)
 
     def project(self, enterprise=False, dotenv=""):
