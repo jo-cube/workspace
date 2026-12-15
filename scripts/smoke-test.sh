@@ -331,11 +331,15 @@ EOF
 }
 
 test_overlay_hooks() {
-  local base="$1" cid log
-  header "Testing: overlay hooks"
+  local base="$1" context="$SMOKE_DIR/overlay" cid log
+  header "Testing: overlay hooks, added through the enterprise template"
   SMOKE_OVERLAY_IMAGE="$IMAGE_REGISTRY/overlay:${SMOKE_DIR##*/}"
+  # Copy only what the build needs: a local template directory can hold secrets and user files.
+  mkdir "$context"
+  (cd "$ROOT_DIR/templates/enterprise" && cp -R Dockerfile .dockerignore config rootfs "$context/")
+  cp -R "$ROOT_DIR/tests/fixtures/overlay/etc" "$context/rootfs/"
   BUILDX_BUILDER='' docker build --build-arg BASE_IMAGE="$base" \
-    --tag "$SMOKE_OVERLAY_IMAGE" "$ROOT_DIR/tests/fixtures/overlay"
+    --tag "$SMOKE_OVERLAY_IMAGE" "$context"
   # A careless snippet: both directives would win over ours if Caddy sorted them.
   printf '%s\n' 'redir /health /shadowed' 'handle /code/healthz {' 'respond "shadowed"' '}' \
     > "$SMOKE_DIR/shadow.caddy"

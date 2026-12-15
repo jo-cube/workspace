@@ -27,7 +27,8 @@ BASE_IMAGE=ghcr.io/jo-cube/workspace:full-latest just build
 | CA certificates | `config/ca-certificates/*.crt` → system trust store |
 | Proxy config | `config/proxy.env` → build args, Compose env, Bash/zsh login and interactive shells |
 | Git defaults | `config/git/gitconfig` → `/etc/gitconfig` |
-| Enterprise tools | Small Dockerfile additions |
+| Tools, startup steps, services, routes, health checks | Files in [`rootfs/`](rootfs/README.md) → same path in the image |
+| Packages | Small Dockerfile additions |
 | Registry config | `config/registry/` → `/etc/enterprise/registry/` |
 | App runtime config | `runtime-config/` → `/etc/workspace/:ro` (not committed) |
 | Secrets | `./secrets/` → `/secrets/:ro` (not committed) |
@@ -62,8 +63,8 @@ image repository), `TAG`, and `BASE_IMAGE` there; the selected runtime image is
 1. Place public CA certificates in `config/ca-certificates/`. CI can materialize secret-managed files there before build.
 2. Edit `config/proxy.env` with non-secret proxy URLs.
 3. Edit `config/git/gitconfig` for internal GitHub or enterprise Git hosting.
-4. Copy registry examples in `config/registry/` to real filenames and edit endpoints.
-5. Add internal tools with the smallest practical Dockerfile install step.
+4. Copy registry examples in `config/registry/` to real filenames, edit endpoints, and commit them without credentials.
+5. Add internal tools and services as files in [`rootfs/`](rootfs/README.md), and packages with the smallest practical Dockerfile step.
 6. Put code-server or Jupyter credentials in `runtime-config/config.env`; use
    `secrets/` or your platform secret store for file-based secrets. Neither
    directory is sent in the Docker build context.

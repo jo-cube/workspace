@@ -10,7 +10,8 @@ ghcr.io/jo-cube/workspace:platform-latest   (generic base)
     ├── CA certificates
     ├── proxy configuration
     ├── Git enterprise defaults
-    └── registry configuration
+    ├── registry configuration
+    └── rootfs/: tools, startup steps, services, routes, health checks
 ```
 
 ## Build-time vs runtime configuration
@@ -20,7 +21,8 @@ ghcr.io/jo-cube/workspace:platform-latest   (generic base)
 | CA certificates | Build time | `config/ca-certificates/` + `update-ca-certificates` |
 | Git defaults | Build time | COPY to /etc/gitconfig |
 | Proxy settings | Build and runtime | build args, compose env file, /etc/profile.d |
-| Registry config | Runtime | `/etc/enterprise/registry/` examples and env vars |
+| Registry config | Build and runtime | `config/registry/`, copied to `/etc/enterprise/registry/` and mounted there by Compose |
+| Files in `rootfs/` | Build time | COPY to the same path |
 | Registry credentials | Runtime | environment, Docker credentials, or /secrets/ |
 | App authentication | Runtime | `/etc/workspace/config.env` read-only mount |
 | Secrets | Runtime | /secrets/ read-only mount |
@@ -41,10 +43,9 @@ managed enterprise defaults belong under `/etc` so image updates can apply them.
 
 ## Extending
 
-Add enterprise tools with the smallest practical Dockerfile install step.
-
-Add services, startup steps, browser routes, and health checks as drop-in
-files; see [Extending the image](https://github.com/jo-cube/workspace/blob/main/docs/architecture.md#extending-the-image).
+Drop tools, startup steps, services, browser routes, and health checks into
+[`rootfs/`](../rootfs/README.md), then rebuild. The build fails if a route file has an
+error. Install packages with the smallest practical Dockerfile step.
 
 ## CI/CD pattern
 

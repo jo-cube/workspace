@@ -148,8 +148,9 @@ RUN caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
 `--chmod=0755` makes the scripts executable. It also keeps `/etc` readable:
 without it, `COPY` gives existing directories the modes from the build host.
 
-[`tests/fixtures/overlay/`](../tests/fixtures/overlay/) holds this example, and
-the smoke test builds and runs it.
+The [enterprise template](../templates/enterprise/) is such an image, with a
+directory for these files. [`tests/fixtures/overlay/`](../tests/fixtures/overlay/)
+holds the files of this example, and the smoke test runs them in the template.
 
 ### Service
 

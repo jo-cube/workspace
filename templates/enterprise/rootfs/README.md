@@ -1,0 +1,20 @@
+# Files added to the image
+
+This directory mirrors `/`. Everything here except this README is copied into the
+image, owned by root and executable:
+
+| To add | Create |
+|--------|--------|
+| A tool | `usr/local/bin/<name>` |
+| A startup step | `etc/cont-init.d/50-<name>` |
+| A service | `etc/s6-overlay/s6-rc.d/<name>/` and the empty file `etc/s6-overlay/user-bundles.d/user/contents.d/<name>` |
+| A browser route | `etc/caddy/conf.d/<name>.caddy` |
+| A health check | `etc/workspace-health.d/<name>.sh` |
+
+[Extending the image](https://github.com/jo-cube/workspace/blob/main/docs/architecture.md#extending-the-image)
+explains each hook, with a complete example. Startup steps, services, routes, and
+health checks need a base image of `2.0.0` or later.
+
+Use only `etc/` and `usr/local/`. Every directory you create here gets mode 0755 in the
+image, also where the image has a stricter one, and files under `home/dev/` reach
+new home volumes only. Never put secrets here.
