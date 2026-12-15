@@ -168,6 +168,20 @@ secrets/
 
 Mounted read-only at `/secrets/` in the container.
 
+## Hardening
+
+Both are off by default, because each takes something away. Uncomment them in
+`compose.yaml`, or set the same on your platform:
+
+- **No sudo:** `security_opt: ["no-new-privileges:true"]`, on Kubernetes
+  `allowPrivilegeEscalation: false`. `dev` can no longer become root, so
+  `apt install`, `tcpdump`, and editing `/etc` stop working; install what people
+  need in the image. Editor extensions and uv, npm, cargo, and SDKMAN installs
+  still work.
+- **No port previews:** `CS_DISABLE_PROXY=1`. code-server shows programs that listen
+  on a port under `/code/proxy/<port>/`, on the same origin as the editor and
+  JupyterLab. A script in such a page can therefore use both with your session.
+
 ## Environment variables
 
 | Variable | Purpose |
