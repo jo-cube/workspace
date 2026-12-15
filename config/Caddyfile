@@ -30,7 +30,7 @@
 		}
 
 		handle /code {
-			redir /code/ 302
+			redir * /code/ 302
 		}
 
 		handle_path /code/* {

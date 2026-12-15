@@ -192,6 +192,12 @@ test_access() {
     -X POST -H 'Sec-Fetch-Site: cross-site' http://127.0.0.1:8080/code/proxy/8081/healthz
   expect_status "cross-site navigation is allowed" 200 "$localhost" \
     -H 'Sec-Fetch-Site: cross-site' 'http://127.0.0.1:8080/code/?folder=/workspace'
+  if [ "$(docker exec "$localhost" curl --noproxy '*' -s -o /dev/null -w '%{http_code} %{redirect_url}' \
+    --max-time 5 http://127.0.0.1:8080/code)" = "302 http://127.0.0.1:8080/code/" ]; then
+    pass "/code redirects to /code/"
+  else
+    fail "/code redirects to /code/"
+  fi
   docker rm -f "$localhost" "$open" >/dev/null
 }
 
