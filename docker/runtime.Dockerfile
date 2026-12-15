@@ -13,7 +13,9 @@ ENV STARSHIP_CONFIG=/etc/starship.toml \
 COPY config/s6/ /etc/s6-overlay/s6-rc.d/
 RUN chmod +x /etc/s6-overlay/s6-rc.d/caddy/run \
     /etc/s6-overlay/s6-rc.d/code-server/run \
-    /etc/s6-overlay/s6-rc.d/jupyter/run
+    /etc/s6-overlay/s6-rc.d/jupyter/run \
+    && cd /etc/s6-overlay/user-bundles.d/user/contents.d \
+    && touch caddy code-server jupyter
 
 COPY config/cont-init.d/ /etc/cont-init.d/
 RUN chmod +x /etc/cont-init.d/*

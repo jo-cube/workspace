@@ -90,6 +90,10 @@ for phase in fresh reused; do
   docker exec "$CID" touch /run/lifecycle-init-release
   wait_until docker exec "$CID" test -e /run/lifecycle-init-done
   wait_healthy
+  if docker logs "$CID" 2>&1 | grep 'rc.init: warning:' >&2; then
+    echo "s6-overlay reported a startup warning" >&2
+    exit 1
+  fi
   docker exec --user dev "$CID" sh -eu -c '
     for path in /home/dev /home/dev/.local/share /home/dev/.local/state /home/dev/.cache /home/dev/.config /cache /cache/uv /cache/go /cache/gradle; do
       test -w "$path"
