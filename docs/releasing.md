@@ -35,10 +35,10 @@ The release workflow verifies that the tagged commit is reachable from
 - records digests only after validation succeeds, then combines the validated
   indexes into `<flavor>-candidate-<run-id>-<attempt>` and promotes that index.
 
-Compilation and runtime validation use no QEMU. Evcxr uses its checksum-verified
-upstream Linux AMD64 binary; upstream does not publish Linux ARM64 binaries, so
-ARM64 compiles the locked source natively. The Rust installation layer precedes
-Jupyter packages so Python-only updates do not recompile it.
+Compilation and runtime validation use no QEMU. Evcxr is installed from
+checksum-verified binaries: upstream's for AMD64 and conda-forge's for ARM64,
+which upstream does not publish. Its layer precedes Jupyter packages so
+Python-only updates do not reinstall it.
 
 Each architecture imports and exports its own registry cache, avoiding concurrent
 writers replacing one another's cache. CI imports the AMD64 release cache.
@@ -116,8 +116,8 @@ full-patch-<branch>-<short-sha>
 
 Patch images are for validation only. They do not update stable or latest tags.
 They include BuildKit provenance and an SBOM, while the branch CI smoke-tests
-the `code` flavor. Patch publishing still builds ARM64 through QEMU and can incur
-a slow cold Evcxr build.
+the `code` flavor. Patch publishing still builds ARM64 through QEMU, which is slow
+when the cache is cold.
 
 ## Candidate retention
 

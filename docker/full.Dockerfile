@@ -21,11 +21,10 @@ EOF
 USER dev
 RUN rustup component add rust-src
 
-# Upstream publishes Linux AMD64 binaries only; releases compile ARM64 natively.
-# Install Evcxr before Python packages so changing them does not rebuild the Rust kernel.
+# Upstream publishes Linux AMD64 binaries only; the ARM64 binary comes from conda-forge.
+# Install Evcxr before Python packages so changing them does not reinstall the Rust kernel.
 ARG EVCXR_VERSION=0.22.0
-RUN --mount=type=cache,target=/opt/rust/cargo/registry,sharing=locked,uid=1000,gid=1000 \
-    set -eux; \
+RUN set -eux; \
     case "$TARGETARCH" in \
       amd64) \
         archive="evcxr_jupyter-v${EVCXR_VERSION}-x86_64-unknown-linux-gnu.tar.gz"; \
@@ -37,7 +36,14 @@ RUN --mount=type=cache,target=/opt/rust/cargo/registry,sharing=locked,uid=1000,g
         rm "/tmp/$archive" \
         ;; \
       arm64) \
-        cargo install --locked --jobs 1 evcxr_jupyter --version "$EVCXR_VERSION" \
+        package="evcxr-${EVCXR_VERSION}-h328a733_0"; \
+        curl -fsSL --retry 5 --retry-all-errors --remove-on-error \
+          "https://conda.anaconda.org/conda-forge/linux-aarch64/$package.conda" -o "/tmp/$package.conda"; \
+        printf '%s  %s\n' c9d7e1320a10047f671c225078cc54f7276a05f0f55c1a4029a03a18277ad3a4 "/tmp/$package.conda" | sha256sum --check; \
+        unzip -q "/tmp/$package.conda" "pkg-$package.tar.zst" -d /tmp; \
+        python3 -c 'import sys, tarfile; tarfile.open(sys.argv[1]).extract("bin/evcxr_jupyter", sys.argv[2])' \
+          "/tmp/pkg-$package.tar.zst" "$CARGO_HOME"; \
+        rm "/tmp/$package.conda" "/tmp/pkg-$package.tar.zst" \
         ;; \
       *) echo "Unsupported arch: $TARGETARCH" >&2; exit 1 ;; \
     esac
