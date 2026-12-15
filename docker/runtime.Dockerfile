@@ -24,7 +24,7 @@ COPY scripts/doctor.sh scripts/healthcheck.sh /scripts/
 RUN chmod +x /scripts/*.sh
 
 # Drop-in directories for downstream images; see docs/architecture.md
-RUN mkdir -p /etc/caddy/conf.d
+RUN mkdir -p /etc/caddy/conf.d /etc/workspace-health.d
 
 COPY config/Caddyfile /etc/caddy/Caddyfile
 COPY config/index.html /srv/index.html
