@@ -12,9 +12,10 @@ export PORT=8081
 auth=none
 [ "$WORKSPACE_ACCESS" != login ] || auth=password
 
-mkdir -p /home/dev/.config/code-server/User
-if [ ! -f /home/dev/.config/code-server/User/settings.json ]; then
-  cat > /home/dev/.config/code-server/User/settings.json <<'EOF'
+# dev writes its own files: root would follow links that dev placed there.
+s6-setuidgid dev sh -c '
+  cd /home/dev && mkdir -p .config/code-server/User && cd .config/code-server/User || exit
+  [ -e settings.json ] || cat > settings.json' <<'EOF'
 {
   "terminal.integrated.defaultProfile.linux": "zsh",
   "terminal.integrated.profiles.linux": {
@@ -27,8 +28,6 @@ if [ ! -f /home/dev/.config/code-server/User/settings.json ]; then
   "workbench.startupEditor": "none"
 }
 EOF
-  chown -R dev:dev /home/dev/.config/code-server
-fi
 
 exec s6-setuidgid dev \
   code-server \

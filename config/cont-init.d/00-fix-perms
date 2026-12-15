@@ -1,4 +1,9 @@
 #!/bin/sh
-mkdir -p /home/dev/.local/share /home/dev/.local/state /home/dev/.cache /home/dev/.config /cache/uv /cache/go /cache/gradle
-chown dev:dev /home/dev /home/dev/.local /home/dev/.local/share /home/dev/.local/state \
-  /home/dev/.cache /home/dev/.config /cache /cache/uv /cache/go /cache/gradle
+# Volumes may start empty and owned by root. dev controls what is inside them, so root changes only
+# real directories (find does not follow links) and leaves creating the missing ones to dev.
+find /home/dev /cache -maxdepth 2 -type d \
+  -regex '/home/dev\(/\.local\(/share\|/state\)?\|/\.cache\|/\.config\)?\|/cache\(/uv\|/go\|/gradle\)?' \
+  -execdir chown -h dev:dev {} +
+s6-setuidgid dev mkdir -p /home/dev/.local/share /home/dev/.local/state /home/dev/.cache /home/dev/.config \
+  /cache/uv /cache/go /cache/gradle ||
+  echo "workspace: some directories under /home/dev or /cache could not be created" >&2

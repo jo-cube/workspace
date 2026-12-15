@@ -107,7 +107,7 @@ for phase in fresh reused; do
   fi
   docker exec --user dev "$CID" sh -eu -c '
     for path in /home/dev /home/dev/.local/share /home/dev/.local/state /home/dev/.cache /home/dev/.config /cache /cache/uv /cache/go /cache/gradle; do
-      test -w "$path"
+      [ -L "$path" ] || test -w "$path"
     done'
   echo "  Initialization ordered; enabled applications healthy; persistent directories writable"
 
@@ -119,8 +119,9 @@ for phase in fresh reused; do
   docker exec "$CID" /usr/bin/test -e /tmp/lifecycle-ran-as-1000
   docker exec "$CID" /bin/sh -eu -c '
     pid="$(/command/s6-svstat -o pid /run/service/caddy)"
-    test "$(/usr/bin/stat -c %U "/proc/$pid")" = caddy'
-  echo "  Root uses only its own programs; Caddy runs as its own user"
+    test "$(/usr/bin/stat -c %U "/proc/$pid")" = caddy
+    ! /usr/bin/find /home/dev -user root | /usr/bin/grep .'
+  echo "  Root uses only its own programs; Caddy runs as its own user; root owns nothing in /home/dev"
 
   if [ "$phase" = fresh ]; then
     docker exec --user dev "$CID" sh -eu -c '
@@ -128,12 +129,16 @@ for phase in fresh reused; do
       printf "%s\n" "# user shell configuration" > /home/dev/.bashrc
       mkdir -p /home/dev/.jupyter
       printf "%s\n" "# user Jupyter configuration" > /home/dev/.jupyter/jupyter_server_config.py
-      printf "%s\n" "persistent cache" > /cache/lifecycle-sentinel'
+      printf "%s\n" "persistent cache" > /cache/lifecycle-sentinel
+      rm -rf /home/dev/.local/state
+      ln -s /etc/ssl /home/dev/.local/state'
     docker exec "$CID" sha256sum /home/dev/.config/code-server/User/settings.json /home/dev/.bashrc \
       /home/dev/.jupyter/jupyter_server_config.py /cache/lifecycle-sentinel > "$TEST_DIR/persistent.sha256"
   else
     docker exec -i "$CID" sha256sum -c < "$TEST_DIR/persistent.sha256"
     echo "  User configuration and cached data survived container replacement"
+    test "$(docker exec "$CID" /usr/bin/stat -c %U /etc/ssl)" = root
+    echo "  Startup did not follow a link out of /home/dev"
 
     # Keep each enabled service down long enough to observe Docker's health state.
     # Then separately kill it while supervision is enabled to prove automatic restart.

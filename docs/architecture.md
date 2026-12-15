@@ -65,6 +65,8 @@ checks them, and does not trust what `dev` controls:
   fixed `PATH` of system directories, and returns the image's `PATH` to the
   browser applications and to the container's command. The health check sets the
   same fixed `PATH`.
+- **Files:** root creates nothing under `/home/dev` and `/cache`, and does not
+  follow links there when it corrects the owner of a new volume.
 
 `dev` has passwordless `sudo`, so this is a boundary only where sudo is switched
 off, for example with Docker's `no-new-privileges` option.
