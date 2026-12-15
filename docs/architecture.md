@@ -5,7 +5,7 @@
 - Heavy tools live in cached internal image layers.
 - A shared runtime overlay adds Caddy, s6 services, dotfiles, and validation scripts.
 - Caddy provides one browser-facing port with path routing.
-- code-server and JupyterLab own authentication.
+- code-server and JupyterLab own authentication; the [startup rule](#startup-rule) decides who can reach them.
 - `/home/dev` contains persistent user state; image-owned tools live under `/opt` or `/usr/local`.
 
 ## Image graph
@@ -49,7 +49,8 @@ s6-overlay supervises:
 - JupyterLab on `127.0.0.1:8888` in `full`
 
 Each service depends on s6-overlay's `base` bundle, so legacy
-`cont-init.d/00-fix-perms` completes before any service starts.
+`cont-init.d/00-fix-perms` completes before any service starts. Ours also wait
+for the one-shot `access` service, which applies the [startup rule](#startup-rule).
 Disabled optional services idle without exposing a port.
 Docker health status probes Caddy and every service enabled for the selected
 image, so a failed browser application cannot leave the container healthy.
@@ -65,9 +66,36 @@ image, so a failed browser application cannot leave the container healthy.
 
 Downstream images can [add routes](#route).
 
-Compose publishes Caddy to host loopback by default. Passwordless operation is
-for a trusted single-user loopback boundary or an authenticated workspace
-proxy.
+## Startup rule
+
+Whoever reaches the editor or JupyterLab without a login has a shell. At every
+container start, `scripts/decide-access.sh` therefore decides where port 8080
+listens. The first matching row applies:
+
+| Situation | Caddy listens on | Extra check |
+|-----------|------------------|-------------|
+| `PASSWORD`, `HASHED_PASSWORD`, or `JUPYTER_TOKEN` is set, in the environment or the config file | all interfaces | both applications require a login |
+| `WORKSPACE_ALLOW_NO_AUTH=true` | all interfaces | none; only for use behind your own login proxy |
+| `WORKSPACE_BIND_ADDRESS` is `127.0.0.1` or `[::1]` | all interfaces | only `localhost`, `127.0.0.1`, and `[::1]` are accepted as host name, on every route |
+| Anything else | container loopback | none; the log and `just start` say why |
+
+Compose passes `WORKSPACE_BIND_ADDRESS`, the address it publishes the port on,
+into the container. Without Compose the container cannot know how its port is
+published, so a plain `docker run` without a login is not reachable from
+outside. Set the variable yourself only if it is true.
+
+**One credential protects both applications.** If only `PASSWORD` or only
+`JUPYTER_TOKEN` is set, the other application uses the same value. With
+`HASHED_PASSWORD` and no `JUPYTER_TOKEN`, JupyterLab gets a new token at every
+start; find it with `just logs`. If both are set, each application keeps its
+own. [Authentication](local-development.md#authentication) covers the config
+file and the order of precedence.
+
+**The host name check is not a login.** It stops web pages in your browser, not
+programs: a process that can connect to the port can send any host name. That
+includes containers on the same Docker network and, where the container engine
+forwards to the host's loopback (Colima does, at `192.168.5.2`), any container
+on that engine. Set a credential if you run containers you do not trust.
 
 ## Extending the image
 
@@ -165,10 +193,11 @@ handle /hello {
 }
 ```
 
-- **A route has no login.** Caddy only forwards requests, so anyone who can
-  reach port 8080 can use the route. The service behind it must check access
-  itself. Its pages also share an origin with code-server and JupyterLab, so
-  serve only content you trust.
+- **A route has no login.** The [startup rule](#startup-rule) covers your route
+  too, but Caddy never asks for a credential: anyone who
+  can reach port 8080 can use the route. The service behind it must check access
+  itself, including the `Origin` of WebSocket connections. Its pages also share
+  an origin with code-server and JupyterLab, so serve only content you trust.
 - The first match wins, in file-name order and then in order within the file.
   Put `/hello/admin/*` before `/hello/*`.
 - Our routes come first, so a `handle` block cannot override them. Directives

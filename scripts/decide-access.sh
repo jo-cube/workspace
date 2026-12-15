@@ -1,0 +1,76 @@
+#!/bin/sh
+# Apply the startup rule (docs/architecture.md#startup-rule): decide once per container start who
+# may reach port 8080 and with which credentials. Runs after every startup step, before our services.
+#
+# Writes to /run/workspace:
+#   access   login, localhost, open, or closed
+#   app.env  environment for the browser applications, with their credentials; readable by root only
+#   notice   why the port is closed; empty otherwise
+env_password="${PASSWORD:-}"
+env_hashed_password="${HASHED_PASSWORD:-}"
+env_jupyter_token="${JUPYTER_TOKEN:-}"
+env_allow_no_auth="${WORKSPACE_ALLOW_NO_AUTH:-}"
+# Only the launcher knows how the port is published, so the config file has no say in this one.
+bind_address="${WORKSPACE_BIND_ADDRESS:-}"
+
+config_file="${WORKSPACE_CONFIG_FILE:-/etc/workspace/config.env}"
+if [ -n "${WORKSPACE_CONFIG_FILE:-}" ] && [ ! -r "$config_file" ]; then
+  echo "WORKSPACE_CONFIG_FILE is not readable: $config_file" >&2
+  exit 1
+fi
+if [ -r "$config_file" ]; then
+  set -a
+  . "$config_file"
+  set +a
+fi
+set -eu
+
+PASSWORD="${env_password:-${PASSWORD:-}}"
+HASHED_PASSWORD="${env_hashed_password:-${HASHED_PASSWORD:-}}"
+JUPYTER_TOKEN="${env_jupyter_token:-${JUPYTER_TOKEN:-}}"
+WORKSPACE_ALLOW_NO_AUTH="${env_allow_no_auth:-${WORKSPACE_ALLOW_NO_AUTH:-}}"
+
+notice=
+if [ -n "$PASSWORD$HASHED_PASSWORD$JUPYTER_TOKEN" ]; then
+  WORKSPACE_ACCESS=login
+  echo "workspace: port 8080 is open; the browser applications require a login"
+  if [ -z "$PASSWORD$HASHED_PASSWORD" ]; then
+    PASSWORD="$JUPYTER_TOKEN"
+  elif [ -z "$JUPYTER_TOKEN" ] && [ -z "$HASHED_PASSWORD" ]; then
+    JUPYTER_TOKEN="$PASSWORD"
+  elif [ -z "$JUPYTER_TOKEN" ]; then
+    # A hash cannot serve as a token, and code-server ignores PASSWORD when a hash is set.
+    JUPYTER_TOKEN="$(od -An -tx1 -N24 /dev/urandom | tr -d ' \n')"
+    [ "${ENABLE_JUPYTER:-}" != true ] ||
+      echo "workspace: JUPYTER_TOKEN is not set; generated for this start: $JUPYTER_TOKEN"
+  fi
+elif [ "$WORKSPACE_ALLOW_NO_AUTH" = true ]; then
+  WORKSPACE_ACCESS=open
+  echo "workspace: port 8080 is open without a login (WORKSPACE_ALLOW_NO_AUTH=true); whoever reaches it gets a shell"
+else
+  case "$bind_address" in
+    127.0.0.1 | ::1 | '[::1]')
+      WORKSPACE_ACCESS=localhost
+      echo "workspace: port 8080 needs no login and answers only to localhost, 127.0.0.1, and [::1]"
+      ;;
+    *)
+      WORKSPACE_ACCESS=closed
+      notice="workspace: port 8080 is closed outside the container, because no login is set and the port is not known to be published on loopback only.
+workspace: set PASSWORD, HASHED_PASSWORD, or JUPYTER_TOKEN, or keep WORKSPACE_BIND_ADDRESS at 127.0.0.1.
+workspace: if your own proxy already asks for a login, set WORKSPACE_ALLOW_NO_AUTH=true instead."
+      echo "$notice" >&2
+      ;;
+  esac
+fi
+export PASSWORD HASHED_PASSWORD JUPYTER_TOKEN WORKSPACE_ACCESS
+
+umask 022
+mkdir -p /run/workspace
+printf '%s\n' "$WORKSPACE_ACCESS" > /run/workspace/access
+printf '%s' "${notice:+$notice
+}" > /run/workspace/notice
+umask 077
+# s6-overlay keeps a copy of the container environment that every user could read. It is used only at boot.
+chmod 0700 /run/s6/basedir/env
+rm -f /run/workspace/app.env
+export -p > /run/workspace/app.env

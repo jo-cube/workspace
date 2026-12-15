@@ -3,8 +3,15 @@
 }
 
 :8080 {
+	# The startup rule sets both variables; see docs/architecture.md. An empty address means all interfaces.
+	bind "{$WORKSPACE_PROXY_BIND:127.0.0.1}"
+
 	# route keeps file order, so a drop-in cannot take over a path handled above the import.
 	route {
+		# Without a login, a web page must not reach the applications by pointing its own host name at us.
+		@foreign_host expression `"{$WORKSPACE_ACCESS:closed}" == "localhost" && !host("localhost", "127.0.0.1", "::1")`
+		respond @foreign_host "This workspace has no login, so it answers only to localhost. Set PASSWORD to use another host name." 403
+
 		handle /health {
 			header Content-Type text/plain
 			respond "OK"

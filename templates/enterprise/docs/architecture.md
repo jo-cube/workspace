@@ -34,6 +34,7 @@ ghcr.io/jo-cube/workspace:platform-latest   (generic base)
 - App credentials are mounted read-only at `/etc/workspace/`, not baked
 - Registry credentials should come from environment or secret mounts
 - Compose publishes to host loopback unless the operator opts into another bind address
+- Without a credential, the port is closed to other machines ([startup rule](https://github.com/jo-cube/workspace/blob/main/docs/architecture.md#startup-rule))
 
 The inherited `/home/dev` volume is user state. Image dotfiles seed it once;
 managed enterprise defaults belong under `/etc` so image updates can apply them.

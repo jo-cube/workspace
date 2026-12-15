@@ -1,2 +1,8 @@
 #!/bin/sh
+read -r WORKSPACE_ACCESS < /run/workspace/access || exit 1
+case "$WORKSPACE_ACCESS" in
+  login | localhost | open) WORKSPACE_PROXY_BIND= ;;
+  *) WORKSPACE_PROXY_BIND=127.0.0.1 ;;
+esac
+export WORKSPACE_ACCESS WORKSPACE_PROXY_BIND
 exec caddy run --config /etc/caddy/Caddyfile --adapter caddyfile

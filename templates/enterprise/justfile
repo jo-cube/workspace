@@ -26,7 +26,8 @@ start:
     if ! docker image inspect "$image" >/dev/null 2>&1; then just build; fi; \
     mkdir -p workspace runtime-config secrets; \
     chmod 0777 workspace; \
-    docker compose up --wait --wait-timeout 120 --no-build
+    docker compose up --wait --wait-timeout 120 --no-build; \
+    docker compose exec -T workspace sh -c 'cat /run/workspace/notice 2>/dev/null || true' </dev/null >&2 || true
 
 # Pull the published enterprise image at TAG without building locally
 pull:

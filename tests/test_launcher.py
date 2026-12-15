@@ -21,6 +21,8 @@ record = {"args": args, "env": {name: os.environ.get(name) for name in
 if args[:2] == ["compose", "exec"]:
     record["stdin"] = sys.stdin.read()
     sys.stdout.write(record["stdin"])
+    if "/run/workspace/notice" in args[-1]:
+        sys.stdout.write(os.environ.get("TEST_NOTICE", ""))
 with open(os.environ["TEST_DOCKER_LOG"], "a") as log:
     log.write(json.dumps(record) + "\n")
 if args[:2] == ["image", "inspect"]:
@@ -48,7 +50,7 @@ class LauncherTests(unittest.TestCase):
         self.env = {k: v for k, v in os.environ.items() if not k.startswith(
             ("JUST_", "COMPOSE_", "TEST_")) and k not in
             ("REGISTRY", "TAG", "FLAVOR", "BASE_IMAGE", "WORKSPACE_PORT",
-             "WORKSPACE_BIND_ADDRESS", "PASSWORD", "HASHED_PASSWORD",
+             "WORKSPACE_BIND_ADDRESS", "WORKSPACE_ALLOW_NO_AUTH", "PASSWORD", "HASHED_PASSWORD",
              "JUPYTER_TOKEN", "WORKSPACE_CONFIG_FILE", "PUBLISH", "CACHE_FROM")}
         self.env["TEST_DOCKER_LOG"] = str(self.log)
 
@@ -83,7 +85,7 @@ class LauncherTests(unittest.TestCase):
             with self.subTest(enterprise=enterprise):
                 project = self.project(enterprise, "REGISTRY=example.invalid/team\nTAG=1.2.3\nFLAVOR=full\n")
                 self.assert_success(self.run_just(project, "start"))
-                inspect, up = self.calls()
+                inspect, up, _notice = self.calls()
                 expected = "example.invalid/team:1.2.3" if enterprise else "example.invalid/team/workspace:full-1.2.3"
                 self.assertEqual(inspect["args"], ["image", "inspect", expected])
                 self.assertEqual(up["args"], ["compose", "up", "--wait", "--wait-timeout", "120", "--no-build"])
@@ -113,7 +115,7 @@ class LauncherTests(unittest.TestCase):
     def test_environment_and_explicit_flavor_override_dotenv(self):
         project = self.project(dotenv="REGISTRY=example.invalid/file\nTAG=old\nFLAVOR=full\n")
         self.assert_success(self.run_just(project, "start", "platform", env={"TAG": "new"}))
-        inspect, up = self.calls()
+        inspect, up, _notice = self.calls()
         self.assertEqual(inspect["args"][-1], "example.invalid/file/workspace:platform-new")
         self.assertEqual(up["env"]["FLAVOR"], "platform")
         self.assertEqual(up["env"]["TAG"], "new")
@@ -123,7 +125,7 @@ class LauncherTests(unittest.TestCase):
             with self.subTest(enterprise=enterprise):
                 project = self.project(enterprise, "REGISTRY=example.invalid/team\nTAG=dev\nFLAVOR=platform\n")
                 self.assert_success(self.run_just(project, "start", env={"TEST_IMAGE_MISSING": "1"}))
-                _inspect, build, up = self.calls()
+                _inspect, build, up, _notice = self.calls()
                 self.assertEqual(build["args"], ["buildx", "bake", "enterprise" if enterprise else "platform"])
                 self.assertEqual(build["env"]["REGISTRY"], "example.invalid/team")
                 self.assertEqual(build["env"]["TAG"], "dev")
@@ -145,7 +147,7 @@ class LauncherTests(unittest.TestCase):
                 project = self.project(enterprise)
                 self.assert_success(self.run_just(project, "up"))
                 self.assertEqual([c["args"][:2] for c in self.calls()],
-                                 [["buildx", "bake"], ["image", "inspect"], ["compose", "up"]])
+                                 [["buildx", "bake"], ["image", "inspect"], ["compose", "up"], ["compose", "exec"]])
 
     def test_invalid_flavors_never_reach_docker_or_the_shell(self):
         project = self.project()
@@ -195,6 +197,32 @@ class LauncherTests(unittest.TestCase):
                 self.assertNotIn("workspace healthy", result.stdout)
                 self.assertEqual(self.calls()[-1]["args"],
                                  ["compose", "exec", "-T", "workspace", "/scripts/healthcheck.sh"])
+
+    def test_start_says_why_the_port_is_closed(self):
+        for enterprise in (False, True):
+            with self.subTest(enterprise=enterprise):
+                project = self.project(enterprise)
+                result = self.run_just(project, "start", env={"TEST_NOTICE": "port 8080 is closed\n"})
+                self.assert_success(result)
+                self.assertIn("port 8080 is closed", result.stderr)
+                # An image without the notice, or a container that just stopped, is not a failed start.
+                self.assert_success(self.run_just(project, "start", env={"TEST_EXEC_EXIT": "1"}))
+
+    def test_compose_tells_the_container_how_the_port_is_published(self):
+        for enterprise in (False, True):
+            for dotenv, host_ip, allow in (("", "127.0.0.1", None),
+                                           ("WORKSPACE_BIND_ADDRESS=\n", "127.0.0.1", None),
+                                           ("WORKSPACE_BIND_ADDRESS=0.0.0.0\nWORKSPACE_ALLOW_NO_AUTH=true\n",
+                                            "0.0.0.0", "true")):
+                with self.subTest(enterprise=enterprise, dotenv=dotenv):
+                    project = self.project(enterprise, dotenv)
+                    result = self.run_just(project, "--command", "docker", "compose", "config",
+                                           "--format", "json", real_docker=True)
+                    self.assert_success(result)
+                    service = json.loads(result.stdout)["services"]["workspace"]
+                    self.assertEqual(service["ports"][0]["host_ip"], host_ip)
+                    self.assertEqual(service["environment"]["WORKSPACE_BIND_ADDRESS"], host_ip)
+                    self.assertEqual(service["environment"].get("WORKSPACE_ALLOW_NO_AUTH"), allow)
 
     def test_compose_and_bake_resolve_the_same_image(self):
         for enterprise in (False, True):

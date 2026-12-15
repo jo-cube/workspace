@@ -63,12 +63,15 @@ Put optional code-server and Jupyter credentials in
 
 ```bash
 PASSWORD='change-me'
-JUPYTER_TOKEN='change-me-too'
 ```
 
+This protects code-server and JupyterLab; add `JUPYTER_TOKEN` for a separate
+JupyterLab login. The [startup rule](https://github.com/jo-cube/workspace/blob/main/docs/architecture.md#startup-rule)
+describes who can reach the workspace with and without a credential, and
+`WORKSPACE_ALLOW_NO_AUTH` for use behind your own login proxy.
+
 The directory is gitignored, excluded from the Docker build context, and
-mounted read-only at `/etc/workspace/`. Compose publishes to host loopback by
-default; keep that boundary for passwordless use. Non-empty environment values
+mounted read-only at `/etc/workspace/`. Non-empty environment values
 override matching file variables, but code-server hashes take priority over
 plaintext passwords across sources. Empty environment values do not clear file
 credentials.

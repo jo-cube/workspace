@@ -68,9 +68,10 @@ image repository), `TAG`, and `BASE_IMAGE` there; the selected runtime image is
    `secrets/` or your platform secret store for file-based secrets. Neither
    directory is sent in the Docker build context.
 
-Compose publishes port 8080 to host loopback by default. Set
-`WORKSPACE_BIND_ADDRESS=0.0.0.0` only behind an authenticated workspace proxy
-or after adding app authentication and an appropriate network/TLS boundary.
+Compose publishes port 8080 to host loopback by default. To publish it
+elsewhere, set `WORKSPACE_BIND_ADDRESS` and a credential, and add TLS. Without a
+credential the [startup rule](https://github.com/jo-cube/workspace/blob/main/docs/architecture.md#startup-rule)
+keeps the port closed.
 The `just` start commands make the workspace bind root writable for `dev`; use
 a deployment-specific UID or mount policy on a multi-user host.
 

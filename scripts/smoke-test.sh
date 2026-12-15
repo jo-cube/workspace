@@ -88,10 +88,28 @@ wait_for_health() {
   return 1
 }
 
+# Expect an HTTP status, or "refused", for a request sent from inside a container.
+expect_status() {
+  local desc="$1" expected="$2" cid="$3" status result=0
+  shift 3
+  status="$(docker exec "$cid" curl --noproxy '*' -s -o /dev/null -w '%{http_code}' --max-time 5 "$@")" || result=$?
+  [ "$result" -ne 7 ] || status=refused
+  if [ "$status" = "$expected" ]; then
+    pass "$desc"
+  else
+    fail "$desc (expected $expected, got $status)"
+  fi
+}
+
+container_ip() {
+  docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$1"
+}
+
 check_code_login() {
   local cid="$1" password="$2" rejected="$3"
   docker exec "$cid" sh -eu -c '
     url=http://127.0.0.1:8080/code
+    curl() { command curl -H "Host: workspace.example.com" "$@"; }
     curl --noproxy "*" -fsS --max-time 10 -c /tmp/auth.cookies \
       --data-urlencode "password=$2" --data-urlencode base=/code "$url/login" >/dev/null
     test "$(curl --noproxy "*" -sS --max-time 10 -o /dev/null -w "%{http_code}" \
@@ -109,7 +127,7 @@ test_code_auth() {
   # Fixed, non-secret Argon2 fixtures for "file-hash" and "env-hash".
   file_hash="\$argon2id\$v=19\$m=65536,t=3,p=4\$aa3EIv12DYoR3LSkMRHc7Q\$GNNVar+4bNfOcaO1epPzHVanca+fBxisYS6VQD6Vfkg"
   env_hash="\$argon2id\$v=19\$m=65536,t=3,p=4\$hpfJRzUYAbwgFwRwNzUJfQ\$pi9cxjPVzz3I6ujlPBw88yP3h2hxeFvjH3XvzhFGJIc"
-  for scenario in file environment file-hash environment-hash; do
+  for scenario in file environment file-hash environment-hash token; do
     printf "%s\n" "PASSWORD='file-password'" > "$SMOKE_DIR/auth.env"
     credential=PASSWORD=
     expected=file-password
@@ -123,6 +141,7 @@ test_code_auth() {
           credential="HASHED_PASSWORD=$env_hash"; expected=env-hash; rejected=file-hash
         fi
         ;;
+      token) : > "$SMOKE_DIR/auth.env"; credential=JUPYTER_TOKEN=only-token; expected=only-token ;;
     esac
     cid="$(docker create --label "$SMOKE_LABEL" -e "$credential" \
       -e WORKSPACE_CONFIG_FILE=/etc/workspace-test.env "$img")"
@@ -137,30 +156,88 @@ test_code_auth() {
   done
 }
 
+test_access() {
+  local img="$1" closed="$2" localhost open cid log origin path
+  header "Testing: startup rule"
+  localhost="$(docker run -d --label "$SMOKE_LABEL" -e WORKSPACE_BIND_ADDRESS=127.0.0.1 "$img")"
+  open="$(docker run -d --label "$SMOKE_LABEL" -e WORKSPACE_ALLOW_NO_AUTH=true "$img")"
+  for cid in "$localhost" "$open"; do
+    wait_for_url "$cid" http://127.0.0.1:8081/healthz && wait_for_url "$cid" http://127.0.0.1:8080/health ||
+      fail "workspace without a login starts"
+  done
+
+  expect_status "closed: refuses a neighbour container" refused "$open" "http://$(container_ip "$closed"):8080/health"
+  expect_status "closed: serves the container itself under any host name" 200 "$closed" \
+    -H 'Host: workspace.example.com' 'http://127.0.0.1:8080/code/?folder=/workspace'
+  log="$(docker logs "$closed" 2>&1)"
+  if docker exec "$closed" grep -q 'set PASSWORD' /run/workspace/notice &&
+    grep -q 'port 8080 is closed' <<< "$log"; then
+    pass "closed: the log and the launcher notice say why"
+  else
+    fail "closed: the log and the launcher notice say why"
+  fi
+
+  expect_status "open: serves a neighbour container" 200 "$localhost" \
+    -H 'Host: workspace.example.com' "http://$(container_ip "$open"):8080/code/?folder=/workspace"
+
+  for origin in localhost:9090 127.0.0.1:8080 '[::1]:8080'; do
+    expect_status "localhost: no login needed at $origin" 200 "$localhost" \
+      -H "Host: $origin" 'http://127.0.0.1:8080/code/?folder=/workspace'
+  done
+  for path in / /health /code/ /lab; do
+    expect_status "localhost: refuses a foreign host name on $path" 403 "$localhost" \
+      -H 'Host: rebound.example.com:8080' "http://127.0.0.1:8080$path"
+  done
+  docker rm -f "$localhost" "$open" >/dev/null
+}
+
 test_jupyter_auth() {
-  local img="$1" cid token expected rejected
-  header "Testing: Jupyter credential precedence"
-  printf "%s\n" "JUPYTER_TOKEN='file-token'" > "$SMOKE_DIR/jupyter.env"
-  for token in '' env-token; do
-    expected="${token:-file-token}"
+  local img="$1" scenario env_hash cid expected rejected
+  header "Testing: Jupyter credentials"
+  # Fixed, non-secret Argon2 fixture for "env-hash".
+  env_hash="\$argon2id\$v=19\$m=65536,t=3,p=4\$hpfJRzUYAbwgFwRwNzUJfQ\$pi9cxjPVzz3I6ujlPBw88yP3h2hxeFvjH3XvzhFGJIc"
+  # A user's own configuration must not switch the login off.
+  docker run --rm --label "$SMOKE_LABEL" --user dev \
+    --mount "type=volume,src=${SMOKE_HOME_VOLUME},dst=/home/dev" --entrypoint /bin/sh "$img" -c '
+      mkdir -p ~/.jupyter && echo "c.IdentityProvider.token = \"\"" > ~/.jupyter/jupyter_server_config.py'
+  for scenario in none file environment password hash; do
+    printf "%s\n" "JUPYTER_TOKEN='file-token'" > "$SMOKE_DIR/jupyter.env"
     rejected=incorrect
-    [ -z "$token" ] || rejected=file-token
+    case "$scenario" in
+      none) set -- WORKSPACE_BIND_ADDRESS=127.0.0.1; : > "$SMOKE_DIR/jupyter.env" ;;
+      file) set -- JUPYTER_TOKEN=; expected=file-token ;;
+      environment) set -- JUPYTER_TOKEN=env-token; expected=env-token; rejected=file-token ;;
+      password) expected="it's \"quoted\""; set -- "PASSWORD=$expected"; : > "$SMOKE_DIR/jupyter.env" ;;
+      hash) set -- "HASHED_PASSWORD=$env_hash"; : > "$SMOKE_DIR/jupyter.env" ;;
+    esac
     cid="$(docker create --label "$SMOKE_LABEL" \
       --mount "type=volume,src=${SMOKE_HOME_VOLUME},dst=/home/dev" \
-      -e "JUPYTER_TOKEN=$token" -e WORKSPACE_CONFIG_FILE=/etc/workspace-test.env "$img")"
+      -e "$1" -e WORKSPACE_CONFIG_FILE=/etc/workspace-test.env "$img")"
     docker cp "$SMOKE_DIR/jupyter.env" "$cid:/etc/workspace-test.env"
     docker start "$cid" >/dev/null
-    if wait_for_url "$cid" http://127.0.0.1:8080/lab/login && docker exec "$cid" sh -eu -c '
+    wait_for_url "$cid" http://127.0.0.1:8888/lab || fail "Jupyter starts ($scenario)"
+    if [ "$scenario" = none ]; then
+      expect_status "Jupyter needs no login on loopback" 200 "$cid" http://127.0.0.1:8080/lab/api/kernelspecs
+      docker rm -f "$cid" >/dev/null
+      continue
+    fi
+    if [ "$scenario" = hash ]; then
+      expected="$(docker logs "$cid" 2>&1 | sed -n 's/.*JUPYTER_TOKEN is not set; generated for this start: //p')"
+    fi
+    if [ -n "$expected" ] && docker exec "$cid" sh -eu -c '
       url=http://127.0.0.1:8080/lab/api/kernelspecs
-      test "$(curl --noproxy "*" -sS --max-time 5 -o /dev/null -w "%{http_code}" "$url")" = 403
-      test "$(curl --noproxy "*" -sS --max-time 5 -o /dev/null -w "%{http_code}" \
-        -H "Authorization: token $2" "$url")" = 403
-      curl --noproxy "*" -fsS --max-time 5 -H "Authorization: token $1" "$url" |
-        jq -e ".kernelspecs | has(\"python3\")" >/dev/null
+      curl() { command curl --noproxy "*" --max-time 5 -H "Host: workspace.example.com" "$@"; }
+      test "$(curl -sS -o /dev/null -w "%{http_code}" "$url")" = 403
+      test "$(curl -sS -o /dev/null -w "%{http_code}" -H "Authorization: token $2" "$url")" = 403
+      curl -fsS -H "Authorization: token $1" "$url" | jq -e ".kernelspecs | has(\"python3\")" >/dev/null
     ' sh "$expected" "$rejected"; then
-      pass "Jupyter accepts $expected and rejects missing/incorrect tokens"
+      pass "Jupyter accepts the intended $scenario credential and rejects missing/incorrect tokens"
     else
-      fail "Jupyter token precedence and authentication"
+      fail "Jupyter $scenario credential"
+    fi
+    docker top "$cid" -eo pid,args > "$SMOKE_DIR/processes"
+    if grep -qF -- "$expected" "$SMOKE_DIR/processes"; then
+      fail "Jupyter token stays out of the process list ($scenario)"
     fi
     docker rm -f "$cid" >/dev/null
   done
@@ -225,7 +302,7 @@ test_overlay_hooks() {
   printf '%s\n' 'redir /health /shadowed' 'handle /code/healthz {' 'respond "shadowed"' '}' \
     > "$SMOKE_DIR/shadow.caddy"
   cid="$(docker create --label "$SMOKE_LABEL" --health-interval 1s --health-start-period 60s \
-    --health-retries 1 "$SMOKE_OVERLAY_IMAGE")"
+    --health-retries 1 -e WORKSPACE_BIND_ADDRESS=127.0.0.1 "$SMOKE_OVERLAY_IMAGE")"
   docker cp "$SMOKE_DIR/shadow.caddy" "$cid:/etc/caddy/conf.d/shadow.caddy"
   docker start "$cid" >/dev/null
   if wait_for_health "$cid"; then
@@ -247,6 +324,8 @@ test_overlay_hooks() {
   else
     fail "overlay route reaches the overlay service"
   fi
+  expect_status "overlay route refuses a foreign host name" 403 "$cid" \
+    -H 'Host: rebound.example.com' http://127.0.0.1:8080/hello
   if docker exec "$cid" sh -euc '
     test "$(curl --noproxy "*" -fsS --max-time 5 http://127.0.0.1:8080/health)" = OK
     curl --noproxy "*" -fsS --max-time 5 http://127.0.0.1:8080/code/healthz | jq -e .status
@@ -303,6 +382,7 @@ test_code() {
   else
     fail "static dashboard responding"
   fi
+  test_access "$img" "$cid"
   docker rm -f "$cid" &>/dev/null || true
 
   test_code_auth "$img"

@@ -29,7 +29,8 @@ start target=flavor: (_validate-flavor target)
     if ! docker image inspect "$image" >/dev/null 2>&1; then just build "$1"; fi; \
     mkdir -p workspace runtime-config; \
     chmod 0777 workspace; \
-    FLAVOR="$1" docker compose up --wait --wait-timeout 120 --no-build
+    FLAVOR="$1" docker compose up --wait --wait-timeout 120 --no-build; \
+    docker compose exec -T workspace sh -c 'cat /run/workspace/notice 2>/dev/null || true' </dev/null >&2 || true
 
 # Pull a published flavor at TAG without building locally
 pull target=flavor: (_validate-flavor target)

@@ -20,7 +20,7 @@ RUN chmod +x /etc/s6-overlay/s6-rc.d/caddy/run \
 COPY config/cont-init.d/ /etc/cont-init.d/
 RUN chmod +x /etc/cont-init.d/*
 
-COPY scripts/doctor.sh scripts/healthcheck.sh /scripts/
+COPY scripts/decide-access.sh scripts/doctor.sh scripts/healthcheck.sh /scripts/
 RUN chmod +x /scripts/*.sh
 
 # Drop-in directories for downstream images; see docs/architecture.md
