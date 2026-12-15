@@ -121,6 +121,7 @@ platform secret store.
 
 ## More docs
 
+- [Upgrading from v1.5.1](docs/upgrading.md)
 - [Images](docs/images.md)
 - [Local development](docs/local-development.md)
 - [Tool manifest](docs/tools.md)
