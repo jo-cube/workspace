@@ -68,7 +68,7 @@ resource "random_password" "workspace" {
 }
 
 resource "docker_image" "workspace" {
-  name         = "ghcr.io/jo-cube/workspace:full-latest"
+  name         = "ghcr.io/jo-cube/workspace:full-2"
   keep_locally = true
 }
 
@@ -174,7 +174,7 @@ workspace container itself does not need the Docker socket, privileged mode, or
 extra Linux capabilities.
 
 `full` includes JupyterLab. For a smaller workspace without it, use
-`platform-latest` or `code-latest`.
+`platform-2` or `code-2`.
 
 ## Access
 
