@@ -24,6 +24,9 @@ This covers plain `docker run`, Kubernetes, Coder, and an older copy of our
   `WORKSPACE_BIND_ADDRESS=0.0.0.0` closes the port. Set `PASSWORD` if you need either.
 - **At most 4096 processes and threads.** Very parallel work may fail to start new
   ones; raise `pids_limit` in `compose.yaml`.
+- **`just start` downloads a missing image instead of building it.** To run your own
+  changes, use `just up`, or `just build` before `just start`. The enterprise template
+  still builds.
 
 ### You set a password or token
 

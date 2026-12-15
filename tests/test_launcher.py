@@ -29,6 +29,8 @@ if args[:2] == ["image", "inspect"]:
     sys.exit(int(os.environ.get("TEST_IMAGE_MISSING", "0")))
 if args[:2] == ["buildx", "bake"]:
     sys.exit(int(os.environ.get("TEST_BUILD_EXIT", "0")))
+if args[:2] == ["compose", "pull"]:
+    sys.exit(int(os.environ.get("TEST_PULL_EXIT", "0")))
 if args[:2] == ["compose", "up"]:
     sys.exit(int(os.environ.get("TEST_UP_EXIT", "0")))
 if args[:2] == ["compose", "exec"]:
@@ -120,20 +122,37 @@ class LauncherTests(unittest.TestCase):
         self.assertEqual(up["env"]["FLAVOR"], "platform")
         self.assertEqual(up["env"]["TAG"], "new")
 
-    def test_missing_image_is_built_with_the_selected_registry_and_tag(self):
-        for enterprise in (False, True):
-            with self.subTest(enterprise=enterprise):
-                project = self.project(enterprise, "REGISTRY=example.invalid/team\nTAG=dev\nFLAVOR=platform\n")
-                self.assert_success(self.run_just(project, "start", env={"TEST_IMAGE_MISSING": "1"}))
-                _inspect, build, up, _notice = self.calls()
-                self.assertEqual(build["args"], ["buildx", "bake", "enterprise" if enterprise else "platform"])
-                self.assertEqual(build["env"]["REGISTRY"], "example.invalid/team")
-                self.assertEqual(build["env"]["TAG"], "dev")
-                self.assertEqual(up["args"][:2], ["compose", "up"])
+    def test_missing_image_is_pulled_and_not_built(self):
+        project = self.project(dotenv="REGISTRY=example.invalid/team\nTAG=dev\nFLAVOR=full\n")
+        self.assert_success(self.run_just(project, "start", "platform", env={"TEST_IMAGE_MISSING": "1"}))
+        _inspect, pull, up, _notice = self.calls()
+        self.assertEqual(pull["args"], ["compose", "pull", "workspace"])
+        self.assertEqual([pull["env"][name] for name in ("REGISTRY", "TAG", "FLAVOR")],
+                         ["example.invalid/team", "dev", "platform"])
+        self.assertEqual(up["args"][:2], ["compose", "up"])
+
+    def test_failed_pull_stops_before_compose_and_says_what_to_do(self):
+        project = self.project(dotenv="TAG=missing\n")
+        result = self.run_just(project, "start", "full", env={"TEST_IMAGE_MISSING": "1", "TEST_PULL_EXIT": "17"})
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual([c["args"][:2] for c in self.calls()], [["image", "inspect"], ["compose", "pull"]])
+        for hint in ("ghcr.io/jo-cube/workspace:full-missing", "TAG", "REGISTRY", "just build full"):
+            self.assertIn(hint, result.stderr)
+        for directory in ("workspace", "runtime-config"):
+            self.assertFalse((project / directory).exists())
+
+    def test_enterprise_builds_a_missing_image_with_the_selected_registry_and_tag(self):
+        project = self.project(True, "REGISTRY=example.invalid/team\nTAG=dev\n")
+        self.assert_success(self.run_just(project, "start", env={"TEST_IMAGE_MISSING": "1"}))
+        _inspect, build, up, _notice = self.calls()
+        self.assertEqual(build["args"], ["buildx", "bake", "enterprise"])
+        self.assertEqual(build["env"]["REGISTRY"], "example.invalid/team")
+        self.assertEqual(build["env"]["TAG"], "dev")
+        self.assertEqual(up["args"][:2], ["compose", "up"])
 
     def test_failed_build_never_starts_or_creates_runtime_directories(self):
-        for enterprise in (False, True):
-            for recipe in ("start", "up"):
+        for enterprise, recipes in ((False, ("up",)), (True, ("start", "up"))):
+            for recipe in recipes:
                 with self.subTest(enterprise=enterprise, recipe=recipe):
                     project = self.project(enterprise)
                     result = self.run_just(project, recipe, env={"TEST_IMAGE_MISSING": "1", "TEST_BUILD_EXIT": "17"})
@@ -141,7 +160,7 @@ class LauncherTests(unittest.TestCase):
                     self.assertFalse(any(c["args"][:2] == ["compose", "up"] for c in self.calls()))
                     self.assertFalse((project / "workspace").exists())
 
-    def test_up_rebuilds_even_when_an_image_exists(self):
+    def test_up_rebuilds_an_existing_image_and_never_pulls(self):
         for enterprise in (False, True):
             with self.subTest(enterprise=enterprise):
                 project = self.project(enterprise)

@@ -8,15 +8,16 @@
 ## Start a workspace
 
 ```bash
-just start           # code, build only if the selected image is missing
+just start           # code, download only if the selected image is missing
 just start platform
 just start full
 ```
 
-Use `just up <flavor>` to rebuild before starting, or `just pull <flavor>` to
-download a published image before `just start <flavor>`. Both start commands
-wait up to 120 seconds for Caddy and every enabled browser service to be
-healthy. A failed build or readiness check returns a failure; inspect
+`just start` uses the local image as it is. Use `just pull <flavor>` to refresh it,
+or `just up <flavor>` to build from this checkout, including your changes, before
+starting. Both start commands wait up to 120 seconds for Caddy and every enabled
+browser service to be healthy. A failed download, build, or readiness check
+returns a failure; for a container that is not ready, inspect
 `just logs`, `just status`, or `just doctor` for details.
 
 ## Access and commands
@@ -60,7 +61,7 @@ JUPYTER_TOKEN='change-me-too'
 ```
 
 This selects `ghcr.io/jo-cube/workspace:full-latest`. To use a specific published
-release, set its `TAG`, then run `just pull` followed by `just start`.
+release, set its `TAG`, then run `just start`.
 Builds, pulls, and startup share the same image selection. See [Images](images.md).
 
 ## Authentication

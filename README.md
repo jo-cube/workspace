@@ -18,20 +18,17 @@ Containerized development workspace images and an enterprise overlay template.
 just start           # code
 just start platform
 just start full
-
-# Use a published image without a local build
-just pull platform
-just start platform
 ```
 
-`just start` builds only when the selected local image is missing. Use
-`just up <flavor>` to rebuild. Both wait for the proxy and enabled browser
-services to be healthy. Builds go through `docker buildx bake`.
+`just start` downloads the published image when it is missing locally, and never
+builds. Use `just up <flavor>` to build from this checkout and start the result.
+Both wait for the proxy and enabled browser services to be healthy.
 
 Images use `<flavor>-<tag>`, such as `platform-latest`. Set `FLAVOR`, `TAG`, and
 `REGISTRY` in `.env` to use the same selection for builds, pulls, and startup;
 shell environment values take precedence. For a specific release, set
-`TAG=1.3.0`, then run `just pull` and `just start`.
+`TAG=1.3.0`, then run `just start`. Use `just pull` to refresh a moving tag such
+as `latest`.
 
 Use `just shell` for an interactive terminal, or `just exec <command> ...` to
 run a command as `dev` in `/workspace`, including pipelines:

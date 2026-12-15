@@ -23,10 +23,13 @@ build-all:
 up target=flavor: (build target)
     just start "$1"
 
-# Start a flavor, building only when the selected image is missing
+# Start a flavor, downloading the selected image when it is missing
 start target=flavor: (_validate-flavor target)
     @image="${REGISTRY}/workspace:${1}-${TAG}"; \
-    if ! docker image inspect "$image" >/dev/null 2>&1; then just build "$1"; fi; \
+    if ! docker image inspect "$image" >/dev/null 2>&1; then \
+        FLAVOR="$1" docker compose pull workspace || { \
+            echo "Could not download $image. Check TAG and REGISTRY, or build it here: just build $1" >&2; exit 1; }; \
+    fi; \
     mkdir -p workspace runtime-config; \
     chmod 0777 workspace; \
     FLAVOR="$1" docker compose up --wait --wait-timeout 120 --no-build; \

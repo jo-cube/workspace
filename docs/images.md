@@ -48,7 +48,7 @@ Runtime image names are `ghcr.io/jo-cube/workspace:<flavor>-<tag>`, for example
 `code-latest` or `full-1.3.0`. `TAG` defaults to `latest`. Local builds and
 published releases use the same naming scheme.
 
-To run a published image without a local build, put your selection in `.env`:
+To run a specific release, put your selection in `.env`:
 
 ```dotenv
 FLAVOR=platform
@@ -57,13 +57,13 @@ REGISTRY=ghcr.io/jo-cube
 ```
 
 ```bash
-just pull
 just start
 ```
 
-`just pull` downloads the selected image without starting it. `just start`
-uses the local image if present, otherwise builds it from this checkout.
-`just up` always rebuilds. Use `just pull` again to refresh a moving tag.
+`just start` uses the local image if present, otherwise downloads it. It never
+builds: `just build` builds the image from this checkout, and `just up` builds and
+starts it. `just pull` downloads the image even if it is present, which refreshes
+a moving tag and replaces a local build of the same name.
 An explicit flavor argument overrides `FLAVOR`; exported variables override
 `.env`. Direct Bake invocations use exported variables, so use `just build`
 when you want `.env` selection applied.
@@ -98,9 +98,7 @@ just build platform
 just build full
 just build-all
 
-just start code
-just start platform
-just start full
+just up platform   # build and start
 ```
 
 Add another supported image only when it serves a distinct user group and can
