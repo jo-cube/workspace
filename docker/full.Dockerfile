@@ -44,7 +44,7 @@ RUN --mount=type=cache,target=/opt/rust/cargo/registry,sharing=locked,uid=1000,g
 
 # JupyterLab
 RUN --mount=type=cache,target=/cache/uv,sharing=locked,uid=1000,gid=1000 \
-    uv tool install jupyterlab==4.6.6 \
+    uv tool install jupyterlab==4.6.7 \
       --with jupyter-server==2.21.1 \
       --with ipykernel==7.4.0 \
       --with bash_kernel==0.10.0 \
