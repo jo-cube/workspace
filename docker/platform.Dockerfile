@@ -32,9 +32,9 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
 ARG GRON_VERSION=0.7.1
 ARG S5CMD_VERSION=2.3.0
 ARG GRPCURL_VERSION=1.9.4
-# grpcurl 1.9.4 still requires x/net v0.58.0, affected by GO-2026-6610.
-# Remove this override when an upstream release includes the HTTP/2 fixes.
-ARG GRPCURL_NET_VERSION=v0.62.0
+# grpcurl 1.9.4 requires x/net v0.58.0, affected by GO-2026-6610, GO-2026-7051, and
+# GO-2026-7052. Remove this override when a release requires v0.64.0 or newer.
+ARG GRPCURL_NET_VERSION=v0.64.0
 RUN --mount=type=cache,target=/cache/go/pkg/mod,sharing=locked \
     --mount=type=cache,target=/home/dev/.cache/go-build,sharing=locked \
     set -eux; \
