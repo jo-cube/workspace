@@ -32,12 +32,6 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Verify tag is on main
-        run: |
-          set -euo pipefail
-          git fetch origin main:refs/remotes/origin/main
-          git merge-base --is-ancestor "$GITHUB_SHA" origin/main
-
       - name: Compute image tags
         id: meta
         run: |
@@ -69,6 +63,16 @@ jobs:
             echo "major=$major"
             echo "minor_version=$minor_version"
           } >> "$GITHUB_OUTPUT"
+
+      - name: Check that the tag is on a release branch
+        env:
+          PRERELEASE: ${{ steps.meta.outputs.prerelease }}
+        run: |
+          on_branch() { git merge-base --is-ancestor "$GITHUB_SHA" "origin/$1"; }
+          if on_branch main; then exit 0; fi
+          if [ "$PRERELEASE" = true ] && on_branch dev; then exit 0; fi
+          echo "Stable tags must be on main; pre-release tags on main or dev." >&2
+          exit 1
 
   build:
     needs: prepare
