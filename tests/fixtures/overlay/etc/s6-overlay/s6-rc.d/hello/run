@@ -1,0 +1,3 @@
+#!/bin/sh
+export HOME=/home/dev
+exec s6-setuidgid dev caddy respond --listen 127.0.0.1:9000 --body "$(cat /run/hello/message)"

@@ -14,6 +14,7 @@ ROOT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 IMAGE_REGISTRY="${IMAGE_REGISTRY:-workspace-test}"
 SMOKE_HOME_VOLUME=
 SMOKE_ENTERPRISE_IMAGE=
+SMOKE_OVERLAY_IMAGE=
 
 PASS=0
 FAIL=0
@@ -214,6 +215,60 @@ EOF
   fi
 }
 
+test_overlay_hooks() {
+  local base="$1" cid log
+  header "Testing: overlay hooks"
+  SMOKE_OVERLAY_IMAGE="$IMAGE_REGISTRY/overlay:${SMOKE_DIR##*/}"
+  BUILDX_BUILDER='' docker build --build-arg BASE_IMAGE="$base" \
+    --tag "$SMOKE_OVERLAY_IMAGE" "$ROOT_DIR/tests/fixtures/overlay"
+  # A careless snippet: both directives would win over ours if Caddy sorted them.
+  printf '%s\n' 'redir /health /shadowed' 'handle /code/healthz {' 'respond "shadowed"' '}' \
+    > "$SMOKE_DIR/shadow.caddy"
+  cid="$(docker create --label "$SMOKE_LABEL" --health-interval 1s --health-start-period 60s \
+    --health-retries 1 "$SMOKE_OVERLAY_IMAGE")"
+  docker cp "$SMOKE_DIR/shadow.caddy" "$cid:/etc/caddy/conf.d/shadow.caddy"
+  docker start "$cid" >/dev/null
+  if wait_for_health "$cid"; then
+    pass "overlay container is healthy"
+  else
+    fail "overlay container is healthy"
+  fi
+  log="$(docker logs "$cid" 2>&1)"
+  if awk '/cont-init: info: running .*\/50-hello$/ { if (started) exit 1; runs++ }
+      /s6-rc: info: service (caddy|code-server|jupyter|hello): starting/ { started++ }
+      END { exit !(runs == 1 && started == 4) }' <<< "$log"; then
+    pass "startup step runs once, before every service"
+  else
+    fail "startup step runs once, before every service"
+  fi
+  # The service replies with the message that the startup step wrote.
+  if [ "$(docker exec "$cid" curl --noproxy '*' -fsS --max-time 5 http://127.0.0.1:8080/hello)" = "hello from the overlay" ]; then
+    pass "overlay route reaches the overlay service"
+  else
+    fail "overlay route reaches the overlay service"
+  fi
+  if docker exec "$cid" sh -euc '
+    test "$(curl --noproxy "*" -fsS --max-time 5 http://127.0.0.1:8080/health)" = OK
+    curl --noproxy "*" -fsS --max-time 5 http://127.0.0.1:8080/code/healthz | jq -e .status
+  ' >/dev/null; then
+    pass "overlay snippet cannot take over a built-in route"
+  else
+    fail "overlay snippet cannot take over a built-in route"
+  fi
+  docker exec "$cid" /command/s6-svc -wD -T 10000 -d /run/service/hello
+  for _ in {1..15}; do
+    [ "$(docker inspect -f '{{.State.Health.Status}}' "$cid")" != unhealthy ] || break
+    sleep 1
+  done
+  if docker inspect -f '{{json .State.Health}}' "$cid" |
+    grep -q '"Status":"unhealthy".*Health check failed: /etc/workspace-health.d/hello.sh'; then
+    pass "stopped overlay service makes the container unhealthy"
+  else
+    fail "stopped overlay service makes the container unhealthy"
+  fi
+  docker rm -f "$cid" >/dev/null
+}
+
 test_code() {
   local img cid
   img="$(image_for code)"
@@ -357,9 +412,11 @@ cleanup() {
   done
   volumes="$(docker volume ls -q --filter "label=$SMOKE_LABEL")" || status=1
   for volume in $volumes; do docker volume rm "$volume" >/dev/null || status=1; done
-  if [ -n "$SMOKE_ENTERPRISE_IMAGE" ] && docker image inspect "$SMOKE_ENTERPRISE_IMAGE" >/dev/null 2>&1; then
-    docker image rm --no-prune "$SMOKE_ENTERPRISE_IMAGE" >/dev/null || status=1
-  fi
+  for image in "$SMOKE_ENTERPRISE_IMAGE" "$SMOKE_OVERLAY_IMAGE"; do
+    if [ -n "$image" ] && docker image inspect "$image" >/dev/null 2>&1; then
+      docker image rm --no-prune "$image" >/dev/null || status=1
+    fi
+  done
   rm -rf "$SMOKE_DIR"
   exit "$status"
 }
@@ -412,6 +469,7 @@ else
 fi
 
 test_enterprise_proxy "$(image_for "$lifecycle_flavor")"
+test_overlay_hooks "$(image_for "$lifecycle_flavor")"
 
 header "Results"
 echo -e "  ${GREEN}${PASS} passed${NC}, ${RED}${FAIL} failed${NC}"
