@@ -167,6 +167,35 @@ test_code_auth() {
     else
       fail "code-server $scenario credential precedence" "$(docker logs "$cid" 2>&1)"
     fi
+    if [ "$scenario" = file ]; then
+      if docker exec "$cid" sh -eu -c '
+        pw="$1"
+        login_cookie() {
+          curl --noproxy "*" -fsS --max-time 10 -D - -o /dev/null \
+            -H "Host: workspace.example.com" "$@" \
+            --data-urlencode "password=$pw" --data-urlencode base=/code \
+            http://127.0.0.1:8080/code/login \
+            | tr -d "\r" | grep -i "^set-cookie: code-server-session="
+        }
+        has_secure() { printf "%s\n" "$1" | grep -qiE ";[[:space:]]*secure(;|$)"; }
+        cookie="$(login_cookie)"
+        if has_secure "$cookie"; then exit 1; fi
+        cookie="$(login_cookie -H "X-Forwarded-Proto: http")"
+        if has_secure "$cookie"; then exit 1; fi
+        cookie="$(login_cookie -H "X-Forwarded-Proto: https")"
+        has_secure "$cookie"
+        cookie="$(login_cookie -H "X-Forwarded-Proto: http" -H "X-Forwarded-Proto: https")"
+        has_secure "$cookie"
+        cookie="$(login_cookie -H "X-Forwarded-Proto: https" -H "X-Forwarded-Proto: http")"
+        if has_secure "$cookie"; then exit 1; fi
+        cookie="$(login_cookie -H "X-Forwarded-Proto: https" -H "Forwarded: proto=http")"
+        has_secure "$cookie"
+      ' sh "$expected"; then
+        pass "code-server marks the login cookie Secure only behind HTTPS"
+      else
+        fail "code-server Secure login cookie" "$(docker logs "$cid" 2>&1)"
+      fi
+    fi
     docker rm -f "$cid" >/dev/null
   done
 }
@@ -263,6 +292,34 @@ test_jupyter_auth() {
     docker top "$cid" -eo pid,args > "$SMOKE_DIR/processes"
     if grep -qF -- "$expected" "$SMOKE_DIR/processes"; then
       fail "Jupyter token stays out of the process list ($scenario)"
+    fi
+    if [ "$scenario" = file ]; then
+      if docker exec "$cid" sh -eu -c '
+        tok="$1"
+        login_cookie() {
+          curl --noproxy "*" -fsS --max-time 10 -D - -o /dev/null \
+            -H "Host: workspace.example.com" -H "Authorization: token $tok" "$@" \
+            http://127.0.0.1:8080/lab/api/kernelspecs \
+            | tr -d "\r" | grep -i "^set-cookie: username-workspace-example-com="
+        }
+        has_secure() { printf "%s\n" "$1" | grep -qiE ";[[:space:]]*secure(;|$)"; }
+        cookie="$(login_cookie)"
+        if has_secure "$cookie"; then exit 1; fi
+        cookie="$(login_cookie -H "X-Forwarded-Proto: http")"
+        if has_secure "$cookie"; then exit 1; fi
+        cookie="$(login_cookie -H "X-Forwarded-Proto: https")"
+        has_secure "$cookie"
+        cookie="$(login_cookie -H "X-Forwarded-Proto: http" -H "X-Forwarded-Proto: https")"
+        has_secure "$cookie"
+        cookie="$(login_cookie -H "X-Forwarded-Proto: https" -H "X-Forwarded-Proto: http")"
+        if has_secure "$cookie"; then exit 1; fi
+        cookie="$(login_cookie -H "X-Forwarded-Proto: https" -H "X-Scheme: http")"
+        has_secure "$cookie"
+      ' sh "$expected"; then
+        pass "Jupyter marks the login cookie Secure only behind HTTPS"
+      else
+        fail "Jupyter Secure login cookie" "$(docker logs "$cid" 2>&1)"
+      fi
     fi
     if [ "$scenario" = password ]; then
       # Without SYS_PTRACE, root may not read the environment of a process that belongs to dev.

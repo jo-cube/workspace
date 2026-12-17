@@ -72,7 +72,8 @@ applications require one. Without a credential, the workspace is reachable only
 where that is safe: the [startup rule](architecture.md#startup-rule) has the
 details, including `WORKSPACE_BIND_ADDRESS` and `WORKSPACE_ALLOW_NO_AUTH`. A
 credential does not encrypt traffic; add TLS when you publish the port beyond
-loopback.
+loopback, and have the HTTPS proxy send `X-Forwarded-Proto` so login cookies
+are marked `Secure`.
 
 Credentials can also live in `runtime-config/config.env`:
 

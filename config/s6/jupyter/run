@@ -29,4 +29,5 @@ sys.exit(main())' \
     --no-browser \
     --ServerApp.base_url=/lab \
     --ServerApp.allow_remote_access="$remote" \
+    --ServerApp.trust_xheaders=True \
     --notebook-dir=/workspace

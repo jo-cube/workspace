@@ -83,7 +83,8 @@ Without a login, the workspace is not reachable from other machines, even with
 `WORKSPACE_BIND_ADDRESS=0.0.0.0`. The
 [startup rule](docs/architecture.md#startup-rule) explains this, its limits, and
 how to run without a login behind your own login proxy. A login does not encrypt
-traffic; add TLS when you publish the port beyond loopback.
+traffic; add TLS when you publish the port beyond loopback, and have the HTTPS
+proxy send `X-Forwarded-Proto`.
 
 `runtime-config/` is mounted read-only at `/etc/workspace` and excluded from
 Git and the Docker build context.

@@ -71,7 +71,8 @@ image repository), `TAG`, and `BASE_IMAGE` there; the selected runtime image is
    directory is sent in the Docker build context.
 
 Compose publishes port 8080 to host loopback by default. To publish it
-elsewhere, set `WORKSPACE_BIND_ADDRESS` and a credential, and add TLS. Without a
+elsewhere, set `WORKSPACE_BIND_ADDRESS` and a credential, and put it behind
+an HTTPS proxy that sends `X-Forwarded-Proto`. Without a
 credential the [startup rule](https://github.com/jo-cube/workspace/blob/main/docs/architecture.md#startup-rule)
 keeps the port closed.
 The `just` start commands make the workspace bind root writable for `dev`; use

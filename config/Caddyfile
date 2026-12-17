@@ -19,6 +19,13 @@
 		}
 		respond @cross_site "Cross-site request refused." 403
 
+		# Preserve the last X-Forwarded-Proto value from a TLS-terminating proxy
+		# without trusting X-Forwarded-Host or X-Forwarded-For from clients.
+		map {http.request.header.X-Forwarded-Proto} {forwarded_proto} {
+			`~(?i)(?:^|,)\s*https\s*$` https
+			default http
+		}
+
 		handle /health {
 			header Content-Type text/plain
 			respond "OK"
@@ -26,7 +33,11 @@
 
 		@lab path /lab /lab/*
 		handle @lab {
-			reverse_proxy 127.0.0.1:8888
+			reverse_proxy 127.0.0.1:8888 {
+				header_up X-Forwarded-Proto {forwarded_proto}
+				header_up -X-Real-Ip
+				header_up -X-Scheme
+			}
 		}
 
 		handle /code {
@@ -34,7 +45,10 @@
 		}
 
 		handle_path /code/* {
-			reverse_proxy 127.0.0.1:8081
+			reverse_proxy 127.0.0.1:8081 {
+				header_up X-Forwarded-Proto {forwarded_proto}
+				header_up -Forwarded
+			}
 		}
 
 		import /etc/caddy/conf.d/*.caddy

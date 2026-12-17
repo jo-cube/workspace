@@ -57,6 +57,8 @@ With both a password and `JUPYTER_TOKEN`, each application keeps its own.
 - **`config.env` is read once, at container start.** Restart the container after a
   change. A `PATH` in that file is ignored, and an unreadable `WORKSPACE_CONFIG_FILE`
   stops the container.
+- **Behind HTTPS, log out and in again** so your browser replaces the old login
+  cookie with a `Secure` one. Your HTTPS proxy must send `X-Forwarded-Proto`.
 
 ### You use our Coder example
 
