@@ -265,7 +265,8 @@ test_jupyter_auth() {
       fail "Jupyter token stays out of the process list ($scenario)"
     fi
     if [ "$scenario" = password ]; then
-      if docker exec "$cid" sh -eu -c '
+      # Without SYS_PTRACE, root may not read the environment of a process that belongs to dev.
+      if docker exec --user dev "$cid" sh -eu -c '
         curl --noproxy "*" -fsS --max-time 30 -o /dev/null -X POST \
           -H "Authorization: token $1" http://127.0.0.1:8080/lab/api/kernels
         environ="/proc/$(pgrep -f "[i]pykernel_launcher")/environ"
