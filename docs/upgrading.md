@@ -1,5 +1,11 @@
 # Upgrading
 
+**Updating your checkout does not update your image.** With a moving tag such as
+`code-latest`, `just start` keeps the image you downloaded before, so run
+`just pull <flavor>`, then `just start <flavor>`. If you pinned `TAG`, set it to the
+new version instead, then run `just start <flavor>`. Until then, this page describes
+an image you may not be running.
+
 ## From v1.5.1 to v2.0.0
 
 Your `/workspace`, `/home/dev`, and `/cache` data stays as it is. Find the sections

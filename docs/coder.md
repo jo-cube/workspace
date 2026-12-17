@@ -33,6 +33,14 @@ port or require privileged mode.
 Minimal Terraform template for a Docker-based Coder workspace. It needs an image of
 `2.0.0` or later: in older ones, `PASSWORD` does not protect JupyterLab.
 
+The example was checked against the documentation of Coder and the Terraform
+providers, but it has not been run on a Coder server. Please report what you find
+when you use it.
+
+At every start and stop of a workspace, the example asks the registry for the current
+`full-2` and downloads it when it has changed, so later 2.x releases and their
+security fixes arrive. The Coder provisioner therefore needs to reach `ghcr.io`.
+
 ```hcl
 terraform {
   required_providers {
@@ -67,9 +75,15 @@ resource "random_password" "workspace" {
   special = false
 }
 
+data "docker_registry_image" "workspace" {
+  name = "ghcr.io/jo-cube/workspace:full-2"
+}
+
+# Downloads the image again when the tag points to a new release.
 resource "docker_image" "workspace" {
-  name         = "ghcr.io/jo-cube/workspace:full-2"
-  keep_locally = true
+  name          = data.docker_registry_image.workspace.name
+  pull_triggers = [data.docker_registry_image.workspace.sha256_digest]
+  keep_locally  = true
 }
 
 # Containers on Docker's default network can reach each other, so each workspace gets its own.
