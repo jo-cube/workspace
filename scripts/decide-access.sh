@@ -6,10 +6,12 @@
 #   access         login, localhost, open, or closed
 #   app.env        environment for the browser applications, with their credentials; readable by root only
 #   jupyter-token  generated Jupyter token when HASHED_PASSWORD is set without JUPYTER_TOKEN; readable by root only
-#   notice         why the port is closed; empty otherwise
+#   notice         why the port is closed or MCP is off; empty otherwise
+#   mcp            exists only if MCP is on; see decide-mcp.sh
 env_password="${PASSWORD:-}"
 env_hashed_password="${HASHED_PASSWORD:-}"
 env_jupyter_token="${JUPYTER_TOKEN:-}"
+env_mcp_token="${MCP_TOKEN:-}"
 env_allow_no_auth="${WORKSPACE_ALLOW_NO_AUTH:-}"
 # Only the launcher knows how the port is published, so the config file has no say in this one.
 bind_address="${WORKSPACE_BIND_ADDRESS:-}"
@@ -29,6 +31,7 @@ set -eu
 PASSWORD="${env_password:-${PASSWORD:-}}"
 HASHED_PASSWORD="${env_hashed_password:-${HASHED_PASSWORD:-}}"
 JUPYTER_TOKEN="${env_jupyter_token:-${JUPYTER_TOKEN:-}}"
+MCP_TOKEN="${env_mcp_token:-${MCP_TOKEN:-}}"
 WORKSPACE_ALLOW_NO_AUTH="${env_allow_no_auth:-${WORKSPACE_ALLOW_NO_AUTH:-}}"
 
 notice=
@@ -73,6 +76,13 @@ mkdir -p /run/workspace
 printf '%s\n' "$WORKSPACE_ACCESS" > /run/workspace/access
 printf '%s' "${notice:+$notice
 }" > /run/workspace/notice
+# A failure here must not keep the workspace from starting.
+rm -f /run/workspace/mcp
+if [ -n "$MCP_TOKEN" ]; then
+  MCP_TOKEN="$MCP_TOKEN" /scripts/decide-mcp.sh "$config_file" ||
+    echo "workspace: MCP is off: its startup check failed" | tee -a /run/workspace/notice >&2
+fi
+unset MCP_TOKEN
 umask 077
 # s6-overlay keeps a copy of the container environment that every user could read. It is used only at boot.
 chmod 0700 /run/s6/basedir/env

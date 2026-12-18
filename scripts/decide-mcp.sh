@@ -1,0 +1,52 @@
+#!/bin/sh
+# Decide once per container start whether MCP is on (docs/mcp.md). scripts/decide-access.sh runs this if
+# MCP_TOKEN is set, with the credentials in the environment and the config file as argument.
+#
+# On:  writes the SHA-256 of the token to /run/workspace/mcp, readable by root only.
+# Off: says why in the log and in /run/workspace/notice. The rest of the workspace starts as usual.
+set -eu
+
+config_file="$1"
+folder=/workspace/agent
+server=/usr/local/libexec/workspace-mcp
+
+off() {
+  echo "workspace: MCP is off: $*" | tee -a /run/workspace/notice >&2
+  exit 0
+}
+
+[ -x "$server" ] || off "this image does not include it"
+# Without a login, agent could open a shell as dev through the editor or JupyterLab, and from there become root.
+[ "$WORKSPACE_ACCESS" = login ] ||
+  off "it needs a login for the browser applications; set PASSWORD, HASHED_PASSWORD, or JUPYTER_TOKEN"
+[ "${#MCP_TOKEN}" -ge 32 ] || off "MCP_TOKEN is shorter than 32 characters; 'openssl rand -hex 32' makes a good one"
+case "$MCP_TOKEN" in *[!!-~]*) off "MCP_TOKEN may contain only printable ASCII characters without spaces" ;; esac
+[ "$MCP_TOKEN" != "$PASSWORD" ] && [ "$MCP_TOKEN" != "$JUPYTER_TOKEN" ] ||
+  off "MCP_TOKEN must differ from the other credentials"
+
+# dev creates the folder. Root then gives it to agent, but only while it is empty: a folder with files is the owner's.
+if [ ! -e "$folder" ] && [ ! -L "$folder" ]; then
+  s6-setuidgid dev mkdir "$folder" || off "dev cannot create $folder"
+fi
+[ -d "$folder" ] && [ ! -L "$folder" ] || off "$folder is not a directory"
+agent="$(id -u agent)"
+owned() { [ "$(stat -c %u "$folder")" = "$agent" ]; }
+if ! owned; then
+  [ -n "$(find "$folder" -maxdepth 0 -empty 2>/dev/null)" ] ||
+    off "$folder already exists and does not belong to the user agent; move it away"
+  chown -h agent:agent "$folder" 2>/dev/null || true
+  owned || off "the file system of $folder does not record who owns a file, as with folders mounted from macOS; mount a volume there (https://github.com/jo-cube/workspace/blob/main/docs/mcp.md#macos)"
+  s6-setuidgid agent chmod 2770 "$folder"
+fi
+
+mkdir -p /run/workspace-mcp
+for directory in /run/workspace-mcp/jobs /run/workspace-mcp/tmp; do
+  [ -d "$directory" ] || { mkdir -m 0700 "$directory" && chown agent:agent "$directory"; }
+done
+
+reason="$(s6-setuidgid agent env -i HOME="$folder/.home" \
+  "$server" jail server "$config_file" "$server" check "$config_file" 2>&1)" || off "$reason"
+
+umask 077
+printf %s "$MCP_TOKEN" | sha256sum | cut -d ' ' -f 1 > /run/workspace/mcp
+echo "workspace: MCP is on at /mcp; agents work as the user agent in $folder"

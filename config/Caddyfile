@@ -52,6 +52,15 @@
 			}
 		}
 
+		# The MCP server asks for its own token.
+		@mcp {
+			path /mcp
+			expression `"{$WORKSPACE_MCP:off}" == "on"`
+		}
+		handle @mcp {
+			reverse_proxy unix//run/workspace-mcp/socket
+		}
+
 		import /etc/caddy/conf.d/*.caddy
 
 		handle {

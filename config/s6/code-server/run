@@ -5,7 +5,7 @@ if [ "${ENABLE_CODE}" != "true" ]; then
 fi
 
 . /run/workspace/app.env
-unset JUPYTER_TOKEN
+unset JUPYTER_TOKEN MCP_TOKEN
 export HOME=/home/dev
 export PORT=8081
 

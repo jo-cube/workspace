@@ -5,7 +5,7 @@ if [ "${ENABLE_JUPYTER}" != "true" ]; then
 fi
 
 . /run/workspace/app.env
-unset PASSWORD HASHED_PASSWORD
+unset PASSWORD HASHED_PASSWORD MCP_TOKEN
 export HOME=/home/dev
 
 # Jupyter refuses host names other than localhost unless told otherwise.

@@ -1,0 +1,27 @@
+#!/bin/sh
+# MCP server — lets a local agent run commands as the user agent (behind Caddy at /mcp); see docs/mcp.md
+# scripts/decide-mcp.sh writes this file only if MCP is on.
+if [ ! -e /run/workspace/mcp ]; then
+  exec sleep infinity
+fi
+
+config_file="${WORKSPACE_CONFIG_FILE:-/etc/workspace/config.env}"
+server=/usr/local/libexec/workspace-mcp
+
+# After a crash, end what the previous server had started. kill spares only the shell that calls it.
+result=0
+s6-setuidgid agent sh -c 'kill -KILL -1' 2>/dev/null || result=$?
+[ "$result" -le 128 ] || exit 1
+
+# Root creates the socket, in a directory that agent cannot write to. So agent can stop the server, but it
+# cannot answer in its place and collect the token. The server gets only a hash of the token, as file 3.
+exec s6-ipcserver-socketbinder -a 0666 /run/workspace-mcp/socket \
+  s6-setuidgid agent \
+  env -i -C /workspace/agent \
+    PATH="${WORKSPACE_IMAGE_PATH#/command:}" \
+    HOME=/workspace/agent/.home USER=agent LOGNAME=agent SHELL=/bin/bash TMPDIR=/run/workspace-mcp/tmp \
+    GIT_CEILING_DIRECTORIES=/workspace \
+    LANG="$LANG" LC_ALL="$LC_ALL" TZ="$TZ" \
+    SSL_CERT_FILE="$SSL_CERT_FILE" REQUESTS_CA_BUNDLE="$REQUESTS_CA_BUNDLE" \
+    NODE_USE_SYSTEM_CA="$NODE_USE_SYSTEM_CA" UV_SYSTEM_CERTS="$UV_SYSTEM_CERTS" \
+  "$server" jail server "$config_file" "$server" serve "$config_file" 3< /run/workspace/mcp
