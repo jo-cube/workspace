@@ -169,7 +169,8 @@ func instructions() string {
 	return "You work in a Linux container, as the user agent without root. Your folder is " + agentFolder + ": keep all your work there; " +
 		"it is kept across restarts, and the owner sees it. Your home directory is " + agentHome + ". " +
 		"You cannot read the owner's other files, and /tmp is closed to you: use $TMPDIR. " +
-		"Install tools in your home directory. " +
+		"Install tools with uv tool install, npm install -g, go install, or cargo install: they go to your home directory and are on your PATH, " +
+		"as is " + agentHome + "/.local/bin for other programs. " +
 		"Commands that take longer than 50 seconds become jobs; see 'run'. " +
 		"A file that the owner made may be read-only for you; work on a copy. " +
 		"Tools in this image: " + strings.Join(found, ", ") + "."

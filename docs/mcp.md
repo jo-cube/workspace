@@ -45,7 +45,13 @@ credential opens `/mcp`.
 
 Jobs end when the MCP server or the container restarts. Files in
 `/workspace/agent` stay, including the agent's home directory,
-`/workspace/agent/.home`, where it can install tools.
+`/workspace/agent/.home`.
+
+**Languages and tools:** the agent uses everything in the image. Package caches and
+what it installs with `uv tool`, `npm -g`, `go install`, or `cargo install` go to its home
+directory, and the programs are on its `PATH`. Temporary files go to `$TMPDIR`; Java
+says so in a line about `JAVA_TOOL_OPTIONS`. The Rust toolchain of the image is
+read-only: for another one, the agent sets `RUSTUP_HOME` to a folder of its own.
 
 **Sharing files:** you can open and edit the agent's files in the editor. It can
 read what you put into its folder, but works on a copy: directories that you
