@@ -467,8 +467,8 @@ test_overlay_hooks() {
     [ "$(docker inspect -f '{{.State.Health.Status}}' "$cid")" != unhealthy ] || break
     sleep 1
   done
-  if docker inspect -f '{{json .State.Health}}' "$cid" |
-    grep -q '"Status":"unhealthy".*Health check failed: /etc/workspace-health.d/hello.sh'; then
+  if grep -q '"Status":"unhealthy".*Health check failed: /etc/workspace-health.d/hello.sh' \
+    <<< "$(docker inspect -f '{{json .State.Health}}' "$cid")"; then
     pass "stopped overlay service makes the container unhealthy"
   else
     fail "stopped overlay service makes the container unhealthy"
