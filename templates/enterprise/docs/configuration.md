@@ -177,7 +177,8 @@ Both are off by default, because each takes something away. Uncomment them in
   `allowPrivilegeEscalation: false`. `dev` can no longer become root, so
   `apt install`, `tcpdump`, and editing `/etc` stop working; install what people
   need in the image. Editor extensions and uv, npm, cargo, and SDKMAN installs
-  still work.
+  still work. If you use `HASHED_PASSWORD`, also set `JUPYTER_TOKEN` to log in to
+  JupyterLab: only root can read the generated token.
 - **No port previews:** `CS_DISABLE_PROXY=1`. code-server shows programs that listen
   on a port under `/code/proxy/<port>/`, on the same origin as the editor and
   JupyterLab. A script in such a page can therefore use both with your session.
