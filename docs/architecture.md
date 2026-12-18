@@ -106,9 +106,11 @@ outside. Set the variable yourself only if it is true.
 **One credential protects both applications.** If only `PASSWORD` or only
 `JUPYTER_TOKEN` is set, the other application uses the same value. With
 `HASHED_PASSWORD` and no `JUPYTER_TOKEN`, JupyterLab gets a new token at every
-start; find it with `just logs`. If both are set, each application keeps its
-own. [Authentication](local-development.md#authentication) covers the config
-file and the order of precedence.
+start, written to `/run/workspace/jupyter-token` (readable by root only); run
+`sudo cat /run/workspace/jupyter-token` in the editor's terminal to read it, or
+set `JUPYTER_TOKEN` where `sudo` is switched off. If both are set, each
+application keeps its own. [Authentication](local-development.md#authentication)
+covers the config file and the order of precedence.
 
 **The host name check is not a login.** It stops web pages in your browser, not
 programs: a process that can connect to the port can send any host name. That

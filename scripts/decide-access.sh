@@ -3,9 +3,10 @@
 # may reach port 8080 and with which credentials. Runs after every startup step, before our services.
 #
 # Writes to /run/workspace:
-#   access   login, localhost, open, or closed
-#   app.env  environment for the browser applications, with their credentials; readable by root only
-#   notice   why the port is closed; empty otherwise
+#   access         login, localhost, open, or closed
+#   app.env        environment for the browser applications, with their credentials; readable by root only
+#   jupyter-token  generated Jupyter token when HASHED_PASSWORD is set without JUPYTER_TOKEN; readable by root only
+#   notice         why the port is closed; empty otherwise
 env_password="${PASSWORD:-}"
 env_hashed_password="${HASHED_PASSWORD:-}"
 env_jupyter_token="${JUPYTER_TOKEN:-}"
@@ -31,6 +32,7 @@ JUPYTER_TOKEN="${env_jupyter_token:-${JUPYTER_TOKEN:-}}"
 WORKSPACE_ALLOW_NO_AUTH="${env_allow_no_auth:-${WORKSPACE_ALLOW_NO_AUTH:-}}"
 
 notice=
+generated_token=
 if [ -n "$PASSWORD$HASHED_PASSWORD$JUPYTER_TOKEN" ]; then
   WORKSPACE_ACCESS=login
   echo "workspace: port 8080 is open; the browser applications require a login"
@@ -41,8 +43,10 @@ if [ -n "$PASSWORD$HASHED_PASSWORD$JUPYTER_TOKEN" ]; then
   elif [ -z "$JUPYTER_TOKEN" ]; then
     # A hash cannot serve as a token, and code-server ignores PASSWORD when a hash is set.
     JUPYTER_TOKEN="$(od -An -tx1 -N24 /dev/urandom | tr -d ' \n')"
-    [ "${ENABLE_JUPYTER:-}" != true ] ||
-      echo "workspace: JUPYTER_TOKEN is not set; generated for this start: $JUPYTER_TOKEN"
+    if [ "${ENABLE_JUPYTER:-}" = true ]; then
+      generated_token="$JUPYTER_TOKEN"
+      echo "workspace: JUPYTER_TOKEN is not set; generated one for this start; run 'sudo cat /run/workspace/jupyter-token' in the editor's terminal to read it"
+    fi
   fi
 elif [ "$WORKSPACE_ALLOW_NO_AUTH" = true ]; then
   WORKSPACE_ACCESS=open
@@ -72,6 +76,9 @@ printf '%s' "${notice:+$notice
 umask 077
 # s6-overlay keeps a copy of the container environment that every user could read. It is used only at boot.
 chmod 0700 /run/s6/basedir/env
-rm -f /run/workspace/app.env
+rm -f /run/workspace/app.env /run/workspace/jupyter-token
+if [ -n "$generated_token" ]; then
+  printf '%s\n' "$generated_token" > /run/workspace/jupyter-token
+fi
 PATH="${WORKSPACE_IMAGE_PATH:-$PATH}"
 export -p > /run/workspace/app.env

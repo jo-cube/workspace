@@ -48,7 +48,7 @@ One credential now protects both code-server and JupyterLab:
 |--------------|--------------|
 | `PASSWORD` | JupyterLab asks for it too |
 | `JUPYTER_TOKEN` | code-server asks for it too |
-| `HASHED_PASSWORD` | JupyterLab asks for a token that is new at every start; find it in `just logs`, or set `JUPYTER_TOKEN` for a fixed one |
+| `HASHED_PASSWORD` | JupyterLab asks for a token that is new at every start; read it with `sudo cat /run/workspace/jupyter-token` in the editor's terminal, or set `JUPYTER_TOKEN` for a fixed one (required where `sudo` is switched off) |
 
 With both a password and `JUPYTER_TOKEN`, each application keeps its own.
 

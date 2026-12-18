@@ -53,7 +53,6 @@ class SmokeBuildSelectionTests(unittest.TestCase):
 i=0; while [ $i -lt 50 ]; do echo "noise $i"; i=$((i + 1)); done
 echo "the reason" >&2
 echo "PASSWORD=hunter2"
-echo "JUPYTER_TOKEN is not set; generated for this start: hunter2"
 echo "http://127.0.0.1:8888/lab?token=hunter2"
 exit 1
 """)

@@ -31,8 +31,7 @@ fail() {
 # Print the last lines of some output, without the values of passwords and tokens.
 show_output() {
   local -x LC_ALL=C
-  sed -E -e 's/(generated for this start: ).*/\1[hidden]/' \
-    -e 's/(([Pp]assword|PASSWORD|[Tt]oken|TOKEN)["'\'']?[=:] *).*/\1[hidden]/' \
+  sed -E -e 's/(([Pp]assword|PASSWORD|[Tt]oken|TOKEN)["'\'']?[=:] *).*/\1[hidden]/' \
     -e 's/^/      /' | tail -n 20 | cut -c 1-300
 }
 
@@ -261,7 +260,7 @@ test_access() {
 }
 
 test_jupyter_auth() {
-  local img="$1" scenario env_hash cid expected rejected
+  local img="$1" scenario env_hash cid expected rejected log
   header "Testing: Jupyter credentials"
   # Fixed, non-secret Argon2 fixture for "env-hash".
   env_hash="\$argon2id\$v=19\$m=65536,t=3,p=4\$hpfJRzUYAbwgFwRwNzUJfQ\$pi9cxjPVzz3I6ujlPBw88yP3h2hxeFvjH3XvzhFGJIc"
@@ -291,7 +290,19 @@ test_jupyter_auth() {
       continue
     fi
     if [ "$scenario" = hash ]; then
-      expected="$(docker logs "$cid" 2>&1 | sed -n 's/.*JUPYTER_TOKEN is not set; generated for this start: //p')"
+      expected="$(docker exec "$cid" cat /run/workspace/jupyter-token || true)"
+      log="$(docker logs "$cid" 2>&1)"
+      if [ -n "$expected" ] && ! grep -qF -- "$expected" <<< "$log" &&
+        grep -qF 'sudo cat /run/workspace/jupyter-token' <<< "$log"; then
+        pass "generated Jupyter token stays out of the log"
+      else
+        fail "generated Jupyter token stays out of the log" "$log"
+      fi
+      if ! docker exec --user dev "$cid" cat /run/workspace/jupyter-token >/dev/null 2>&1; then
+        pass "dev cannot read /run/workspace/jupyter-token"
+      else
+        fail "dev cannot read /run/workspace/jupyter-token"
+      fi
     fi
     if [ -n "$expected" ] && docker exec "$cid" sh -eu -c '
       url=http://127.0.0.1:8080/lab/api/kernelspecs
