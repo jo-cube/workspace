@@ -28,6 +28,9 @@ const (
 // The newest Landlock version that the jail makes use of. Tests lower it to act like an older kernel.
 var newestLandlock = 3
 
+// Does with other calls what the jail refuses on an older kernel; see compat/compat.c.
+var compatLibrary = "/usr/local/libexec/workspace-compat.so"
+
 // landlockVersion returns 0 if the kernel has no Landlock or it is switched off.
 func landlockVersion() int {
 	version, _, errno := unix.Syscall(unix.SYS_LANDLOCK_CREATE_RULESET, 0, 0, unix.LANDLOCK_CREATE_RULESET_VERSION)
@@ -55,6 +58,9 @@ func jail(server bool, configFile string, args []string) error {
 		limit := unix.Rlimit{Cur: maxProcesses, Max: maxProcesses}
 		if err := unix.Setrlimit(unix.RLIMIT_NPROC, &limit); err != nil {
 			return fmt.Errorf("cannot limit the number of processes: %w", err)
+		}
+		if _, err := os.Stat(compatLibrary); err == nil && landlockVersion() < 3 {
+			os.Setenv("LD_PRELOAD", compatLibrary)
 		}
 	}
 	if err := landlock(server, configFile); err != nil {
@@ -177,7 +183,7 @@ func check(configFile string) error {
 	}
 	file.Close()
 	if version := landlockVersion(); version < 3 {
-		fmt.Printf("this kernel has version %d of Landlock; your files are as safe as with a newer one, but some programs of the agent fail, such as tar (https://github.com/jo-cube/workspace/blob/main/docs/mcp.md#older-kernels)\n", version)
+		fmt.Printf("this kernel has version %d of Landlock; your files are as safe as with a newer one, but some programs of the agent fail (https://github.com/jo-cube/workspace/blob/main/docs/mcp.md#older-kernels)\n", version)
 	}
 	return os.Remove(file.Name())
 }

@@ -75,17 +75,25 @@ takes off Landlock on kernels without the [fix of 2024](https://nvd.nist.gov/vul
 ### Older kernels
 
 Before version 3 (Linux 6.2), Landlock does not stop a program from emptying a
-file. The server then also refuses the system calls that could do it. The promise about your files is the same, but some programs of the
-agent fail. The log says so when MCP starts.
+file. The server then also refuses the system calls that could do it. Version 1
+(Linux 5.13 to 5.18) refuses to move a file into another directory. The promise about
+your files is the same. The log names the version when MCP starts.
+
+GNU `tar`, uv, cargo, Git, and many others need those calls. On these kernels, the
+agent's programs therefore load a small library,
+[`compat.c`](../mcp/compat/compat.c), that does the same with calls that are allowed:
+it moves a file by copying it. All languages and package managers of the image work
+with it. What remains:
 
 | Landlock | Fails | Instead |
 |----------|-------|---------|
-| 1 and 2 (Linux 5.13 to 6.1) | Unpacking directories with GNU `tar`, until it has a [fix for systems without `openat2`](https://lists.gnu.org/archive/html/bug-tar/2026-11/msg00010.html) | `ptar -xzf`, `unzip` |
-| | 32-bit programs, `io_uring`, `truncate(2)` with a path | The `truncate` command and `>` work |
-| 1 (Linux 5.13 to 5.18) | `git mv` into another directory | `mv` and `git add -A`; `mv` copies the files |
-| | `git branch -m` | A new branch with `git switch -c` |
-| | `git push` to a repository in the same workspace | `git fetch` from the other side |
-| | Hard links between directories, and programs that rename files into another directory without copying them instead | |
+| 1 and 2 (Linux 5.13 to 6.1) | 32-bit programs, `io_uring` | |
+| | Programs built with `-fsanitize=address` | Set `ASAN_OPTIONS=verify_asan_link_order=0` |
+| | The calls above in programs that do not load the library: statically linked ones, such as most written in Go, and those started with an empty environment | `tar`, `mv` |
+| 1 (Linux 5.13 to 5.18) | Hard links between directories, such as `git clone --local` | Copies; `git clone` without `--local` |
+
+On version 1, moving a large folder takes as long as copying it, and a program that
+still writes to a file while it is moved loses what it writes.
 
 Distributions may add a newer Landlock to an older kernel; its version counts, not
 the kernel's.

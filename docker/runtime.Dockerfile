@@ -12,6 +12,13 @@ COPY mcp/ ./
 ARG TARGETOS TARGETARCH
 RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags='-s -w' -o /workspace-mcp .
 
+# A library for the agent's programs on older kernels. It must not need a newer libc than the image has.
+FROM ubuntu:26.04 AS compat-build
+COPY build-ca-certs/ /usr/local/share/ca-certificates/
+RUN apt-get update && apt-get install -y --no-install-recommends gcc libc6-dev
+COPY mcp/compat/compat.c /
+RUN gcc -shared -fPIC -O2 -U_FORTIFY_SOURCE -Wall -Wextra -Werror -s -o /workspace-compat.so /compat.c
+
 FROM ${BASE_IMAGE}
 
 LABEL org.opencontainers.image.title="workspace" \
@@ -30,6 +37,7 @@ RUN groupadd -g 1500 agent \
     && useradd -u 1500 -g agent -M -d /workspace/agent/.home -s /bin/bash agent \
     && usermod -aG agent dev
 COPY --from=mcp-build --chmod=0755 /workspace-mcp /usr/local/libexec/workspace-mcp
+COPY --from=compat-build --chmod=0644 /workspace-compat.so /usr/local/libexec/workspace-compat.so
 
 COPY config/s6/ /etc/s6-overlay/s6-rc.d/
 RUN chmod +x /etc/s6-overlay/s6-rc.d/caddy/run \

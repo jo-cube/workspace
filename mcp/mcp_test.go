@@ -33,6 +33,7 @@ func TestMain(m *testing.M) {
 	}
 	if len(os.Args) > 1 && os.Args[1] == "old-jail" {
 		newestLandlock = 1
+		compatLibrary = os.Getenv("COMPAT_LIBRARY")
 		fmt.Println(jail(false, "/etc/workspace/config.env", os.Args[2:]))
 		os.Exit(1)
 	}
@@ -346,6 +347,89 @@ func TestOldLandlock(t *testing.T) {
 	var exit *exec.ExitError
 	if !errors.As(err, &exit) || exit.Sys().(syscall.WaitStatus).Signal() != unix.SIGSYS {
 		t.Errorf("a 32-bit program: %v", err)
+	}
+}
+
+// What compat.c does for the programs of the agent, in the jail of an old kernel.
+const compatScript = `
+import ctypes, errno, os, struct, sys
+libc = ctypes.CDLL(None, use_errno=True)
+
+def fails(error, call, *args):
+    try:
+        call(*args)
+    except OSError as e:
+        assert e.errno == error, (call, args, e)
+    else:
+        raise AssertionError((call, args))
+
+def beneath(path, flags=os.O_RDONLY, mode=0):
+    how = struct.pack("QQQ", flags, mode, 8)
+    fd = libc.openat2(-100, path.encode(), how, len(how))
+    if fd < 0:
+        raise OSError(ctypes.get_errno(), path)
+    os.close(fd)
+
+os.makedirs("a/tree/sub"); os.makedirs("b/full")
+open("a/file", "w").write("data"); os.chmod("a/file", 0o640); os.utime("a/file", (5, 5))
+open("b/file", "w").write("old"); open("b/full/x", "w").close()
+os.rename("a/file", "b/file")
+info = os.stat("b/file")
+assert open("b/file").read() == "data" and info.st_mode & 0o777 == 0o640 and info.st_mtime == 5
+assert not os.path.exists("a/file")
+
+open("a/tree/sub/file", "w").write("deep"); os.symlink("nowhere", "a/tree/link"); os.chmod("a/tree/sub", 0o555)
+fails(errno.ENOTEMPTY, os.rename, "a/tree", "b/full")
+fails(errno.EINVAL, os.rename, "a", "a/tree/a")
+fails(errno.EACCES, os.rename, "b/file", sys.argv[1] + ".new")
+fails(errno.EXDEV, os.link, "b/file", "a/file")
+assert libc.renameat2(-100, b"a/tree", -100, b"b/file", 1) == -1 and ctypes.get_errno() == errno.EEXIST
+os.rename("a/tree", "b/tree/")
+assert open("b/tree/sub/file").read() == "deep" and os.readlink("b/tree/link") == "nowhere"
+assert os.stat("b/tree/sub").st_mode & 0o777 == 0o555
+assert os.listdir("a") == [] and sorted(os.listdir("b")) == ["file", "full", "tree"]
+
+os.truncate("b/file", 2)
+assert open("b/file").read() == "da"
+fails(errno.EACCES, os.truncate, sys.argv[1], 0)
+
+os.symlink("full", "b/in"); os.symlink("../../..", "b/out"); os.symlink("/etc", "b/etc"); os.symlink("loop", "b/loop")
+for path in "b/file", "b/in/x", "b/in/../file", "b/full/", "./b//file":
+    beneath(path)
+beneath("b/in/new", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+assert os.path.exists("b/full/new")
+for path in "../x", "b/../../x", "b/out/x", "b/etc/passwd", "b/etc", "/etc/passwd":
+    fails(errno.EXDEV, beneath, path)
+fails(errno.ELOOP, beneath, "b/loop")
+fails(errno.ELOOP, beneath, "b/in", os.O_RDONLY | os.O_NOFOLLOW)
+fails(errno.ENOENT, beneath, "b/missing")
+`
+
+func TestCompatLibrary(t *testing.T) {
+	if _, err := os.Stat(agentFolder); err != nil {
+		t.Skip(err)
+	}
+	dir, err := os.MkdirTemp(agentFolder, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(dir)
+	library, outside := filepath.Join(dir, "compat.so"), filepath.Join(t.TempDir(), "outside")
+	if err := os.WriteFile(outside, []byte("data"), 0o666); err != nil {
+		t.Fatal(err)
+	}
+	build := exec.Command("gcc", "-shared", "-fPIC", "-Wall", "-Wextra", "-Werror", "-o", library, "compat/compat.c")
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	run := exec.Command("/proc/self/exe", "old-jail", "python3", "-c", compatScript, outside)
+	run.Dir = dir
+	run.Env = append(os.Environ(), "COMPAT_LIBRARY="+library)
+	if out, err := run.CombinedOutput(); err != nil {
+		t.Errorf("%v\n%s", err, out)
+	}
+	if data, _ := os.ReadFile(outside); string(data) != "data" {
+		t.Errorf("the file outside now has %q", data)
 	}
 }
 
