@@ -31,7 +31,7 @@ wrappers may need a different JDK; select it with SDKMAN when required.
 
 ```text
 kubectl, helm, k9s, stern, kubectx, kubens,
-xh, grpcurl, gron, websocat,
+xh, grpcurl, oha, ganda, gron, websocat,
 postgresql-client, redis-tools, duckdb, kcat, miller, rsync,
 s5cmd, mc, ldb, sst_dump,
 datamash, pv, parallel, gawk,

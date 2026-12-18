@@ -28,7 +28,8 @@ Everything in `code` plus:
 - Rust stable
 - Node.js 26
 - Kubernetes tools: kubectl, Helm, k9s, stern, kubectx, kubens
-- HTTP/gRPC/WebSocket clients: curl, xh, grpcurl, websocat
+- HTTP/gRPC/WebSocket clients: curl, xh, grpcurl, websocat, and oha and ganda for load
+  tests and many requests in parallel
 - PostgreSQL, Redis, DuckDB, Kafka, S3, and RocksDB clients
 - Git and stream-processing helpers
 

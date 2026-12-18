@@ -161,7 +161,7 @@ func newServer(js *jobs) *mcp.Server {
 func instructions() string {
 	var found []string
 	for _, tool := range []string{"git", "gh", "jq", "yq", "rg", "fd", "make", "just", "tmux", "python3", "uv", "node", "npm", "java", "gradle",
-		"kotlin", "go", "cargo", "cc", "duckdb", "sqlite3", "psql", "redis-cli", "kcat", "kubectl", "helm", "curl", "xh", "grpcurl"} {
+		"kotlin", "go", "cargo", "cc", "duckdb", "sqlite3", "psql", "redis-cli", "kcat", "kubectl", "helm", "curl", "xh", "grpcurl", "oha", "ganda"} {
 		if _, err := exec.LookPath(tool); err == nil {
 			found = append(found, tool)
 		}

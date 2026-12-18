@@ -134,6 +134,29 @@ RUN set -eux; \
     tar -xz -C /usr/local/bin --strip-components=1 -f "$archive" --wildcards "*/xh"; \
     rm "$archive"
 
+# oha (load tests) + ganda (many requests in parallel)
+ARG OHA_VERSION=1.17.0
+ARG GANDA_VERSION=1.1.1
+RUN set -eux; \
+    case "$TARGETARCH" in \
+      amd64) oha_checksum=85c6eb98066b8c8bd513b2dd96fafd8f9863249ea653606bae1ca2e3a75c43d2; \
+        archive=ganda_Linux_x86_64.tar.gz; checksum=397f0c9501bb69a1a8b68c92e13e3d23730d3ce0a5eada9f3fbf210cc73186ea ;; \
+      arm64) oha_checksum=0b360c858f6277a5fca691d38adbd2dbc8c344d049ddf1a12fee8a762351ea24; \
+        archive=ganda_Linux_arm64.tar.gz; checksum=711a873ba7f74862f9dc13b927cf38358ff3060b988360a78ac2223ef1e6415b ;; \
+    esac; \
+    cd /tmp; \
+    curl -fsSL --retry 5 --retry-all-errors --retry-delay 2 --remove-on-error \
+      -o /usr/local/bin/oha "https://github.com/hatoo/oha/releases/download/v${OHA_VERSION}/oha-linux-${TARGETARCH}"; \
+    printf '%s  /usr/local/bin/oha\n' "$oha_checksum" | sha256sum --check; \
+    chmod +x /usr/local/bin/oha; \
+    curl -fsSL --retry 5 --retry-all-errors --retry-delay 2 --remove-on-error \
+      -o "$archive" "https://github.com/tednaleid/ganda/releases/download/v${GANDA_VERSION}/${archive}"; \
+    printf '%s  %s\n' "$checksum" "$archive" | sha256sum --check; \
+    tar -xz --no-same-owner -C /usr/local/bin -f "$archive" ganda; \
+    rm "$archive"; \
+    oha --version; \
+    ganda --version
+
 # lazygit
 ARG LAZYGIT_VERSION=0.66.2
 RUN set -eux; \
