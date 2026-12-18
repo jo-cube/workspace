@@ -30,6 +30,7 @@ targets exist solely for build reuse.
 
 ```text
 /workspace       user projects (bind mount)
+/workspace/agent files of the user agent, only with MCP
 /home/dev        persistent user state (named volume)
 /cache           package caches (named volume)
 /opt             image-owned runtimes and tools
@@ -47,17 +48,19 @@ s6-overlay supervises:
 - Caddy on `:8080`
 - code-server on `127.0.0.1:8081`
 - JupyterLab on `127.0.0.1:8888` in `full`
+- the [MCP server](mcp.md) on a Unix socket, if `MCP_TOKEN` is set
 
 Each service depends on s6-overlay's `base` bundle, so legacy
 `cont-init.d/00-fix-perms` completes before any service starts. Ours also wait
 for the one-shot `access` service, which applies the [startup rule](#startup-rule).
 Disabled optional services idle without exposing a port.
-Docker health status probes Caddy and every service enabled for the selected
-image, so a failed browser application cannot leave the container healthy.
+Docker health status probes Caddy, every service enabled for the selected
+image, and the MCP server if it is on, so a failed one cannot leave the container healthy.
 
 ### Users
 
-code-server and JupyterLab run as `dev`, Caddy as `caddy`. Root only starts and
+code-server and JupyterLab run as `dev`, Caddy as `caddy`, and the MCP server with
+everything it starts as [`agent`](mcp.md). Root only starts and
 checks them, and does not trust what `dev` controls:
 
 - **Programs:** the image's `PATH` starts with tool directories that `dev` can
@@ -71,6 +74,9 @@ checks them, and does not trust what `dev` controls:
 `dev` has passwordless `sudo`, so this is a boundary only where sudo is switched
 off, for example with Docker's `no-new-privileges` option.
 
+`agent` has UID 1500 in every image, because its files stay in `/workspace`. `dev`
+is in the group `agent` to edit those files, never the other way round.
+
 Starting as root and switching users needs a few permissions from the platform;
 [container requirements](container-requirements.md) lists them.
 
@@ -81,6 +87,7 @@ Starting as root and switching users needs a few permissions from the platform;
 /health           static 200 response
 /code, /code/*    code-server
 /lab, /lab/*      JupyterLab
+/mcp              MCP server, only if it is on
 ```
 
 Downstream images can [add routes](#route).
@@ -114,6 +121,8 @@ start, written to `/run/workspace/jupyter-token` (readable by root only); run
 set `JUPYTER_TOKEN` where `sudo` is switched off. If both are set, each
 application keeps its own. [Authentication](local-development.md#authentication)
 covers the config file and the order of precedence.
+
+`MCP_TOKEN` does not count as a login here; [MCP](mcp.md) has its own rules.
 
 **The host name check is not a login.** It stops web pages in your browser, not
 programs: a process that can connect to the port can send any host name. That

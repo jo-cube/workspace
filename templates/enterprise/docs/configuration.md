@@ -168,6 +168,19 @@ secrets/
 
 Mounted read-only at `/secrets/` in the container.
 
+## Agents over MCP
+
+With `MCP_TOKEN` set, a local agent can run commands in the workspace as a separate
+user. [Agents over MCP](https://github.com/jo-cube/workspace/blob/main/docs/mcp.md)
+says what it can reach; note that it uses the container's network. To forbid it for
+everyone, add this to the `Dockerfile`:
+
+```dockerfile
+RUN rm /usr/local/libexec/workspace-mcp
+```
+
+On macOS, MCP also needs the volume that `compose.yaml` shows as a comment.
+
 ## Platform requirements
 
 The container must start as root, with the capabilities `SETUID`, `SETGID`, `CHOWN`,
@@ -197,6 +210,7 @@ Both are off by default, because each takes something away. Uncomment them in
 | `HTTP_PROXY` / `HTTPS_PROXY` | Corporate proxy |
 | `NO_PROXY` | Proxy bypass list |
 | `NPM_TOKEN` | npm registry auth |
+| `MCP_TOKEN` | Switches on [MCP](#agents-over-mcp) |
 | `PIP_INDEX_URL` | Python package index |
 | `VAULT_ADDR` | HashiCorp Vault address |
 | `VAULT_TOKEN` | Vault auth (prefer /secrets/ mount) |

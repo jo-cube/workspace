@@ -18,6 +18,8 @@ new volumes. The services run as [other users](architecture.md#users). Started a
 one ordinary user, Caddy, the editor, and the file with the credentials would
 share that user, so the image refuses instead of dropping the separation.
 
+[MCP](mcp.md), if you switch it on, also needs a kernel with Landlock.
+
 **Not required:** privileged mode, other capabilities, and privilege escalation.
 With `no-new-privileges` (`allowPrivilegeEscalation: false`) the workspace works,
 but `dev` has no `sudo`. With only the four capabilities above, `sudo` works but

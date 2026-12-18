@@ -1,0 +1,121 @@
+# Agents over MCP
+
+An agent on your laptop, such as Claude Code or Codex, can run commands in the
+workspace over [MCP](https://modelcontextprotocol.io). It works as its own user,
+`agent`, in its own folder, `/workspace/agent`, and cannot reach your files,
+logins, editor, or root. It may run any command there; what is restricted is who
+it is. MCP is off unless you set a token.
+
+## Switch it on and off
+
+1. Set a login for the browser applications, for example `PASSWORD`. Without one,
+   the agent could open your editor from inside the container and work as you.
+2. Set `MCP_TOKEN` to at least 32 random characters, for example from
+   `openssl rand -hex 32`. Like the other credentials, it can be in the
+   environment or in [`config.env`](local-development.md#authentication).
+3. On macOS, give the agent's folder [a volume](#macos).
+4. Restart the container.
+
+The log then says `MCP is on at /mcp`, or `MCP is off:` and the reason; `just start`
+prints the reason too. The rest of the workspace starts either way.
+
+A client needs the address `https://<workspace>/mcp` (with `just start`,
+`http://localhost:8080/mcp`) and the header `Authorization: Bearer <token>`.
+Use HTTPS beyond your own machine: the token is sent with every request.
+
+To switch MCP off, remove `MCP_TOKEN` and restart. If someone else may have the
+token, change it and restart. The token opens only `/mcp`, and no other
+credential opens `/mcp`.
+
+## What the agent can do
+
+| Tool | Does |
+|------|------|
+| `run` | Runs a shell command. After 50 seconds it continues as a job |
+| `output` | Lists jobs, or reads the output of one |
+| `stop` | Ends a job and every process it started |
+| `write` | Writes a file, or replaces one piece of text in it |
+
+| Limit | Value |
+|-------|-------|
+| Time per job | 1 hour, or what the agent asks for, up to 24 hours |
+| Output per job | 50 MB, then the job is stopped |
+| Jobs at once | 20 |
+| Processes and threads | 2048 |
+
+Jobs end when the MCP server or the container restarts. Files in
+`/workspace/agent` stay, including the agent's home directory,
+`/workspace/agent/.home`, where it can install tools.
+
+**Sharing files:** you can open and edit the agent's files in the editor. It can
+read what you put into its folder, but works on a copy: directories that you
+created are read-only for it.
+
+## What it cannot reach
+
+| Not reachable | Because |
+|---------------|---------|
+| Contents of `/home/dev`, `/cache`, `/tmp`, `/run`, `/etc/workspace`, and everything else in `/workspace` | The server locks itself and all its commands into a list of allowed paths with Landlock, a Linux kernel feature. Outside `/workspace/agent`, it can read system directories and tools (`/usr`, `/opt`, the rest of `/etc`) |
+| root | `agent` has no sudo, and programs cannot gain privileges |
+| The editor and JupyterLab | They ask for a login that the agent does not have |
+| Your processes and their environment, the container's variables | Another user; its commands start with a clean environment |
+| The token | The server keeps only a hash of it |
+
+MCP stays off if any of this cannot be guaranteed, for example when the kernel
+has no Landlock. It needs Linux 6.2 or newer with Landlock switched on; no extra
+capability or container option.
+
+## What is not prevented
+
+- **Network.** The agent reaches whatever the container reaches, including
+  internal services, but without your logins.
+- **An identity that the platform gives to the container** over the network, such
+  as a cloud metadata address. Ask for a container without one.
+- **Programs you start on a port without a login**, such as a development server, a
+  debugger, or a database. The agent can connect to them.
+- **Files it wrote that you run later**: scripts, build files, Git hooks, editor
+  tasks. Review them first. Git refuses to work in the agent's repositories as
+  you ("dubious ownership"), because their configuration can run commands. Keep it
+  that way: do not add them to `safe.directory`. Clone them to a folder of your own.
+- **Names and settings that every user may see:** the command lines of your
+  processes, file names in `/etc/workspace`, whether a path exists, and readable
+  files in `/etc` and `/opt`.
+- **Use of CPU, memory, and disk.** You share the container's limits. If memory runs
+  out, the kernel ends the agent's processes first.
+- **Stopping its own server.** It restarts by itself. If the agent freezes it
+  instead, the container becomes unhealthy; restart the container.
+
+## See what it did
+
+Every call is in the container log before it runs (`just logs`):
+
+```text
+mcp: run cwd="/workspace/agent" input=0 bytes: "go test ./..."
+mcp: write "/workspace/agent/main.go" (312 bytes, replace=false)
+```
+
+The log has commands, which the agent cannot change or delete, but not file
+contents from `write` or what a script does inside. Failed logins are logged too.
+
+## macOS
+
+In a folder mounted from macOS, every user counts as the owner of every file, so
+the agent's files could not be told from yours. MCP stays off until
+`/workspace/agent` is a volume. With our Compose file, put this in `.env`:
+
+```dotenv
+COMPOSE_FILE=compose.yaml:compose.mcp.yaml
+```
+
+You see the folder in the editor, but not in Finder. `just reset` deletes the volume.
+
+One gap remains there: the agent cannot read or change your other files in
+`/workspace`, but it can change the permissions of one whose path it knows.
+
+## Forbid it in a downstream image
+
+Remove the server, and no setting can switch MCP on:
+
+```dockerfile
+RUN rm /usr/local/libexec/workspace-mcp
+```

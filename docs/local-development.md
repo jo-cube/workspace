@@ -98,6 +98,9 @@ remove an existing hash when switching to a plaintext password. Jupyter uses
 the non-empty environment token before the file token, and both before a token in
 its own configuration files.
 
+`MCP_TOKEN` lets a [local agent](mcp.md) work in the workspace. It is not a login for
+the browser applications.
+
 ## Persistent data
 
 | Path | Storage | Purpose |
@@ -145,6 +148,7 @@ python3 -m unittest discover -s tests -v  # recipe behavior and Compose/Bake agr
 ./scripts/smoke-test.sh all              # build and exercise every image, lifecycle, and kernel
 ./scripts/smoke-test.sh --no-build all   # exercise existing <flavor>-smoke images without rebuilding them
 bash scripts/test-lifecycle.sh IMAGE     # lifecycle checks only, using an existing local image
+(cd mcp && go test ./...)                # MCP server, on Linux
 ```
 
 The recipe tests require Python 3, Just, and the Docker CLI; they do not need
