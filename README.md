@@ -124,6 +124,7 @@ platform secret store.
 - [Local development](docs/local-development.md)
 - [Tool manifest](docs/tools.md)
 - [Architecture](docs/architecture.md)
+- [Container requirements](docs/container-requirements.md): user, capabilities, Kubernetes
 - [Coder integration](docs/coder.md)
 - [Releasing](docs/releasing.md)
 

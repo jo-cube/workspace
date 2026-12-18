@@ -168,6 +168,13 @@ secrets/
 
 Mounted read-only at `/secrets/` in the container.
 
+## Platform requirements
+
+The container must start as root, with the capabilities `SETUID`, `SETGID`, `CHOWN`,
+and `KILL`, and with the image's `ENTRYPOINT`. If your platform restricts containers, read
+[container requirements](https://github.com/jo-cube/workspace/blob/main/docs/container-requirements.md),
+which has a Kubernetes `securityContext`.
+
 ## Hardening
 
 Both are off by default, because each takes something away. Uncomment them in

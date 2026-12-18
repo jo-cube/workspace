@@ -71,6 +71,9 @@ checks them, and does not trust what `dev` controls:
 `dev` has passwordless `sudo`, so this is a boundary only where sudo is switched
 off, for example with Docker's `no-new-privileges` option.
 
+Starting as root and switching users needs a few permissions from the platform;
+[container requirements](container-requirements.md) lists them.
+
 ## Routes
 
 ```text
