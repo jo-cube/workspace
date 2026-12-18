@@ -64,8 +64,21 @@ RUN --mount=type=cache,target=/opt/sdkman/archives,sharing=locked \
     && rm -rf "$SDKMAN_DIR/tmp"/*
 
 # Rust
-RUN curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain stable --no-modify-path \
-    && "$CARGO_HOME/bin/rustup" component add clippy rustfmt
+ARG RUSTUP_VERSION=1.29.4
+RUN set -eux; \
+    . /etc/arch-env; \
+    case "$TARGETARCH" in \
+      amd64) checksum=dd881cd289f588cae10e098b675fe77e2dc66cba7246a2ef2381f33a0f363c13 ;; \
+      arm64) checksum=62688ed6e38d7331725d3d7d6029811188350be85d74f07f6edf22929a8a9125 ;; \
+    esac; \
+    cd /tmp; \
+    curl -fsSL --retry 5 --retry-all-errors --retry-delay 2 --remove-on-error \
+      -o rustup-init "https://static.rust-lang.org/rustup/archive/${RUSTUP_VERSION}/${GNU_ARCH}-unknown-linux-gnu/rustup-init"; \
+    printf '%s  rustup-init\n' "$checksum" | sha256sum --check; \
+    chmod +x rustup-init; \
+    ./rustup-init -y --profile minimal --default-toolchain stable --no-modify-path; \
+    rm rustup-init; \
+    "$CARGO_HOME/bin/rustup" component add clippy rustfmt
 
 # Node.js via fnm
 ARG FNM_VERSION=1.39.0
