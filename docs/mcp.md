@@ -62,8 +62,27 @@ created are read-only for it.
 | The token | The server keeps only a hash of it |
 
 MCP stays off if any of this cannot be guaranteed, for example when the kernel
-has no Landlock. It needs Linux 6.2 or newer with Landlock switched on; no extra
+has no Landlock. It needs Linux 5.13 or newer with Landlock switched on; no extra
 capability or container option.
+
+### Older kernels
+
+Before version 3 (Linux 6.2), Landlock does not stop a program from emptying a
+file. The server then also refuses the system calls that could do it, with a small
+seccomp filter. The promise about your files is the same, but some programs of the
+agent fail. The log says so when MCP starts.
+
+| Landlock | Fails | Instead |
+|----------|-------|---------|
+| 1 and 2 (Linux 5.13 to 6.1) | Unpacking directories with GNU `tar`, until it has a [fix for systems without `openat2`](https://lists.gnu.org/archive/html/bug-tar/2026-11/msg00010.html) | `ptar -xzf`, `unzip` |
+| | 32-bit programs, `keyctl`, `io_uring`, `truncate(2)` with a path | The `truncate` command and `>` work |
+| 1 (Linux 5.13 to 5.18) | `git mv` into another directory | `mv` and `git add -A`; `mv` copies the files |
+| | `git branch -m` | A new branch with `git switch -c` |
+| | `git push` to a repository in the same workspace | `git fetch` from the other side |
+| | Hard links between directories, and programs that rename files into another directory without copying them instead | |
+
+Distributions may add a newer Landlock to an older kernel; its version counts, not
+the kernel's.
 
 ## What is not prevented
 
