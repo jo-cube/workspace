@@ -22,7 +22,7 @@
 		# Preserve the last X-Forwarded-Proto value from a TLS-terminating proxy
 		# without trusting X-Forwarded-Host or X-Forwarded-For from clients.
 		map {http.request.header.X-Forwarded-Proto} {forwarded_proto} {
-			`~(?i)(?:^|,)\s*https\s*$` https
+			"~(?i)(?:^|,)\s*https\s*$" https
 			default http
 		}
 

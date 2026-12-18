@@ -466,7 +466,7 @@ test_overlay_hooks() {
 }
 
 test_code() {
-  local img cid
+  local img cid out
   img="$(image_for code)"
   header "Testing: code"
   check_image_labels "$img"
@@ -489,6 +489,11 @@ test_code() {
     pass "Docker healthcheck reports healthy"
   else
     fail "Docker healthcheck reports healthy" "$(docker logs "$cid" 2>&1)"
+  fi
+  if out="$(docker exec "$cid" caddy fmt --diff /etc/caddy/Caddyfile 2>&1)"; then
+    pass "Caddyfile is formatted"
+  else
+    fail "Caddyfile is formatted" "$out"
   fi
   if docker exec "$cid" curl --noproxy '*' -fsS --max-time 5 http://127.0.0.1:8081/healthz &>/dev/null; then
     pass "code-server health endpoint responding"
