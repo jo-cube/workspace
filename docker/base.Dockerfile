@@ -49,8 +49,8 @@ RUN ln -sf /usr/bin/fdfind /usr/local/bin/fd \
 
 # Arch mapping — computed once from TARGETARCH, sourced by downstream RUNs.
 # Only generic/reusable patterns live here. Tool-specific quirks belong in their Dockerfiles.
-# MUSL_ARCH:  x86_64-unknown-linux-musl / aarch64-unknown-linux-musl  (xh, delta, hyperfine)
-# GNU_ARCH:   x86_64 / aarch64                                        (s6-overlay, lazygit)
+# MUSL_ARCH:  x86_64-unknown-linux-musl / aarch64-unknown-linux-musl  (starship, just, websocat, xh)
+# GNU_ARCH:   x86_64 / aarch64                                        (s6-overlay, uv, rustup, delta)
 RUN <<EOF
 set -eu
 case "${TARGETARCH}" in
