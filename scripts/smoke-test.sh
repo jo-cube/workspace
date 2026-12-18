@@ -352,7 +352,14 @@ test_mcp() {
     fail "the agent cannot reach the owner's files, credentials, processes, or root" "$out"
   fi
 
-  out="$(mcp_run "$cid" "$token" '(setsid sleep 4242 &) ; (setsid sleep 4242 &) ; pgrep -c -f "^sleep 4242"')"
+  # A new process has the name of the shell until it becomes sleep, so wait for both, at most 5 seconds.
+  out="$(mcp_run "$cid" "$token" '
+    (setsid sleep 4242 &) ; (setsid sleep 4242 &)
+    for _ in $(seq 50); do
+      [ "$(pgrep -c -f "^sleep 4242")" -lt 2 ] || break
+      sleep 0.1
+    done
+    pgrep -c -f "^sleep 4242"')"
   out="$out
 $(docker exec "$cid" sh -euc '
     jq -n --arg job "$2" "{jsonrpc: \"2.0\", id: 1, method: \"tools/call\", params: {name: \"stop\", arguments: {job: \$job}}}" |
