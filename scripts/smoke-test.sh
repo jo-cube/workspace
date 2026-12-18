@@ -150,6 +150,35 @@ check_code_login() {
   ' sh "$password" "$rejected"
 }
 
+test_requirements() {
+  local img="$1" name option reason cid log
+  header "Testing: container requirements"
+  while read -r name option reason; do
+    cid="$(docker run -d --label "$SMOKE_LABEL" "$option" "$img")"
+    for _ in {1..10}; do
+      [ "$(docker inspect -f '{{.State.Status}}' "$cid")" != exited ] || break
+      sleep 1
+    done
+    log="$(docker logs "$cid" 2>&1)"
+    if [ "$(docker inspect -f '{{.State.Status}} {{.State.ExitCode}}' "$cid")" = "exited 1" ] &&
+      grep -qF "$reason" <<< "${log%%$'\n'*}" && grep -qF docs/container-requirements.md <<< "$log"; then
+      pass "$name: the container stops and says why"
+    else
+      fail "$name: the container stops and says why" "$log"
+    fi
+    docker rm -f "$cid" >/dev/null
+  done <<'EOF'
+non-root --user=12345:0 must start as root
+read-only --read-only /run is read-only
+foreign-init --init another init is process 1
+EOF
+  if log="$(docker run --rm --label "$SMOKE_LABEL" --user dev "$img" true 2>&1)"; then
+    pass "non-root: a one-off command still runs"
+  else
+    fail "non-root: a one-off command still runs" "$log"
+  fi
+}
+
 test_code_auth() {
   local img="$1" file_hash env_hash scenario credential expected rejected cid
   header "Testing: code credential precedence"
@@ -520,6 +549,7 @@ test_code() {
   docker rm -f "$cid" &>/dev/null || true
 
   test_code_auth "$img"
+  test_requirements "$img"
 }
 
 test_jvm_build() {
