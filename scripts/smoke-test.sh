@@ -685,6 +685,31 @@ test_code() {
   test_requirements "$img"
 }
 
+# The agent installs with each package manager and finds the programs. Only uv needs the network.
+test_mcp_toolchains() {
+  local img="$1" token=smoke-mcp-token-0123456789abcdef cid out
+  header "Testing: MCP toolchains"
+  cid="$(docker run -d --label "$SMOKE_LABEL" -e "MCP_TOKEN=$token" -e PASSWORD=mcp-password "$img")"
+  wait_for_url "$cid" http://127.0.0.1:8080/health || true
+  out="$(mcp_run "$cid" "$token" '
+    set -e
+    mkdir go npm
+    (cd go && go mod init example.com/from-go && printf "package main\nfunc main() { println(\"from go\") }\n" > main.go && go install .)
+    cargo init -q --name from-cargo cargo && cargo install -q --path cargo
+    (cd npm && echo "{\"name\": \"from-npm\", \"version\": \"1.0.0\", \"bin\": \"main.js\"}" > package.json &&
+      printf "#!/usr/bin/env node\nconsole.log(\"from npm\")\n" > main.js && npm install -g --silent .)
+    uv tool install -q cowsay
+    echo "class T { public static void main(String[] a) throws Exception { System.out.println(java.io.File.createTempFile(\"from\", \"java\")); } }" > T.java
+    from-go; from-cargo; from-npm; cowsay -t "from uv"; java T.java
+    echo finished')"
+  if grep -qx finished <<< "$out"; then
+    pass "the agent installs and runs programs with go, cargo, npm, uv, and java"
+  else
+    fail "the agent installs and runs programs with go, cargo, npm, uv, and java" "$out"
+  fi
+  docker rm -f "$cid" >/dev/null
+}
+
 test_jvm_build() {
   local img="$1" cid
   header "Testing: Java/Kotlin/Gradle compatibility"
@@ -718,6 +743,7 @@ test_platform() {
   run_check "$img" "Python is image-owned" "test \"\$(uv python dir)\" = /opt/uv-python && test \"\$(command -v python)\" = /opt/uv-tools/bin/python"
   run_check "$img" "Python executes" "python -c 'assert 2 + 2 == 4'"
   test_jvm_build "$img"
+  test_mcp_toolchains "$img"
   run_check "$img" "kubectl client dry run" "kubectl create configmap workspace-smoke --from-literal=answer=42 --dry-run=client -o json | jq -e '.data.answer == \"42\"'"
   run_check "$img" "Helm renders a chart" "helm create /tmp/helm-smoke && helm lint /tmp/helm-smoke && helm template review /tmp/helm-smoke > /tmp/helm-smoke.yaml && yq ea -e 'select(.kind == \"Deployment\")' /tmp/helm-smoke.yaml"
   run_check "$img" "DuckDB persists and queries data" "duckdb /tmp/smoke.duckdb -c 'CREATE TABLE t AS SELECT 42 AS answer;' && test \"\$(duckdb -csv -noheader /tmp/smoke.duckdb -c 'SELECT answer FROM t;')\" = 42"
