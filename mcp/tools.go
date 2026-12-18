@@ -166,8 +166,13 @@ func instructions() string {
 			found = append(found, tool)
 		}
 	}
+	extra := ""
+	if open := usableFolders(); len(open) > 0 {
+		extra = "The owner also opened these folders to you: " + strings.Join(open, ", ") + ". "
+	}
 	return "You work in a Linux container, as the user agent without root. Your folder is " + agentFolder + ": keep all your work there; " +
 		"it is kept across restarts, and the owner sees it. Your home directory is " + agentHome + ". " +
+		extra +
 		"You cannot read the owner's other files, and /tmp is closed to you: use $TMPDIR. " +
 		"Install tools with uv tool install, npm install -g, go install, or cargo install: they go to your home directory and are on your PATH, " +
 		"as is " + agentHome + "/.local/bin for other programs. " +

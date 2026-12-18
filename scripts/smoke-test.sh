@@ -292,8 +292,8 @@ test_access() {
 mcp_run() {
   docker exec "$1" sh -euc '
     jq -n --arg command "$2" "{jsonrpc: \"2.0\", id: 1, method: \"tools/call\",
-        params: {name: \"run\", arguments: {command: \$command, wait_seconds: 10}}}" |
-      curl --noproxy "*" -sS --max-time 20 -H "Authorization: Bearer $1" -H "Content-Type: application/json" \
+        params: {name: \"run\", arguments: {command: \$command, wait_seconds: 50}}}" |
+      curl --noproxy "*" -sS --max-time 60 -H "Authorization: Bearer $1" -H "Content-Type: application/json" \
         -H "Accept: application/json, text/event-stream" --data-binary @- http://127.0.0.1:8080/mcp |
       jq -r ".result.content[0].text"
   ' sh "$2" "$3" 2>&1
@@ -307,7 +307,12 @@ test_mcp() {
   printf '%s\n' "PASSWORD='mcp-password'" "MCP_TOKEN='$token'" > "$SMOKE_DIR/config.env"
   mkdir "$SMOKE_DIR/mcp-config" && mv "$SMOKE_DIR/config.env" "$SMOKE_DIR/mcp-config/"
   chmod 0755 "$SMOKE_DIR/mcp-config" && chmod 0644 "$SMOKE_DIR/mcp-config/config.env"
+  printf '%s\n' "MCP_READ_PATHS='/shared:/home/dev:/link'" "MCP_WRITE_PATHS='/fast'" >> "$SMOKE_DIR/mcp-config/config.env"
   docker cp "$SMOKE_DIR/mcp-config" "$cid:/etc/workspace"
+  mkdir -m 0755 "$SMOKE_DIR/shared" "$SMOKE_DIR/fast"
+  echo shared-data > "$SMOKE_DIR/shared/data" && chmod 0666 "$SMOKE_DIR/shared/data"
+  ln -s /home/dev "$SMOKE_DIR/link"
+  for out in shared fast link; do docker cp "$SMOKE_DIR/$out" "$cid:/$out"; done
   docker start "$cid" >/dev/null
   wait_for_url "$cid" http://127.0.0.1:8081/healthz && wait_for_url "$cid" http://127.0.0.1:8080/health || true
   docker exec --user dev "$cid" sh -euc '
@@ -324,6 +329,15 @@ test_mcp() {
     fail "MCP runs commands as agent in its folder, without the container's variables" "$out"
   fi
 
+  out="$(mcp_run "$cid" "$token" 'cat /shared/data; echo text > /fast/file && cat /fast/file; echo new >> /shared/data')
+$(docker logs "$cid" 2>&1)"
+  if grep -qx shared-data <<< "$out" && grep -qx text <<< "$out" && grep -q '/shared/data: Permission denied' <<< "$out" &&
+    grep -q 'leaves out "/home/dev"' <<< "$out" && grep -q 'leaves out "/link"' <<< "$out"; then
+    pass "MCP opens the folders that the owner names, except protected ones"
+  else
+    fail "MCP opens the folders that the owner names, except protected ones" "$out"
+  fi
+
   set -- -X POST http://127.0.0.1:8080/mcp
   expect_status "MCP refuses a request without a token" 401 "$cid" "$@"
   expect_status "MCP refuses the workspace password" 401 "$cid" -H 'Authorization: Bearer mcp-password' "$@"
@@ -334,6 +348,7 @@ test_mcp() {
     try cat /workspace/project/data
     try touch /workspace/project/new
     try cat /home/dev/login
+    try cat /link/login
     try cat /etc/workspace/config.env
     try cat /run/workspace/app.env
     for process in /proc/[0-9]*; do

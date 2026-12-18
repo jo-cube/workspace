@@ -96,6 +96,20 @@ func landlock(server bool, configFile string) error {
 			return err
 		}
 	}
+	for _, extra := range extraFolders() {
+		access := handled
+		if !extra.write {
+			access &= readAccess
+		}
+		// A folder that is gone or was replaced by a link stays closed; the server says which ones are open.
+		if fd, err := openFolder(extra.path); err == nil {
+			err = allowOpen(int(ruleset), fd, extra.path, access)
+			unix.Close(fd)
+			if err != nil {
+				return err
+			}
+		}
+	}
 	// Names in /etc may be listed, contents only as far as etcPaths goes.
 	if err := allow(int(ruleset), "/etc", unix.LANDLOCK_ACCESS_FS_READ_DIR); err != nil {
 		return err
@@ -147,6 +161,10 @@ func allow(ruleset int, path string, access uint64) error {
 		return &fs.PathError{Op: "open", Path: path, Err: err}
 	}
 	defer unix.Close(fd)
+	return allowOpen(ruleset, fd, path, access)
+}
+
+func allowOpen(ruleset, fd int, path string, access uint64) error {
 	var stat unix.Stat_t
 	if err := unix.Fstat(fd, &stat); err != nil {
 		return &fs.PathError{Op: "stat", Path: path, Err: err}
@@ -162,7 +180,8 @@ func allow(ruleset int, path string, access uint64) error {
 	return nil
 }
 
-// check runs inside the jail, before the server is switched on. It prints what the log should say about this kernel.
+// check runs inside the jail, before the server is switched on. It prints what the log should say about the
+// extra folders and this kernel.
 func check(configFile string) error {
 	for _, path := range []string{configFile, "/workspace", "/home/dev", "/run/workspace"} {
 		file, err := os.Open(path)
@@ -174,14 +193,27 @@ func check(configFile string) error {
 			return err
 		}
 	}
-	if err := os.MkdirAll(agentHome, 0o700); err != nil {
-		return fmt.Errorf("the agent cannot use its folder: %w", err)
+	// The owner, a member of the group agent, can put settings there. In a folder that the owner created,
+	// the agent's programs could not write.
+	for _, dir := range []string{agentHome, agentHome + "/.config"} {
+		if err := os.Mkdir(dir, 0o770); err == nil {
+			_ = unix.Chmod(dir, 0o2770)
+		} else if !errors.Is(err, fs.ErrExist) {
+			return fmt.Errorf("the agent cannot use its folder: %w", err)
+		}
 	}
 	file, err := os.CreateTemp(agentHome, ".check")
 	if err != nil {
 		return fmt.Errorf("the agent cannot use its folder: %w", err)
 	}
 	file.Close()
+	for _, extra := range extraFolders() {
+		if real, err := extra.try(); err != nil {
+			fmt.Printf("%s leaves out %q: %v\n", extra.variable(), extra.path, err)
+		} else if real != extra {
+			fmt.Printf("%s opens %q only for reading: its permissions or its file system keep the agent from writing\n", extra.variable(), extra.path)
+		}
+	}
 	if version := landlockVersion(); version < 3 {
 		fmt.Printf("this kernel has version %d of Landlock; your files are as safe as with a newer one, but some programs of the agent fail (https://github.com/jo-cube/workspace/blob/main/docs/mcp.md#older-kernels)\n", version)
 	}

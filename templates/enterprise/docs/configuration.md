@@ -211,6 +211,7 @@ Both are off by default, because each takes something away. Uncomment them in
 | `NO_PROXY` | Proxy bypass list |
 | `NPM_TOKEN` | npm registry auth |
 | `MCP_TOKEN` | Switches on [MCP](#agents-over-mcp) |
+| `MCP_READ_PATHS` / `MCP_WRITE_PATHS` | More folders for the agent, separated by colons |
 | `PIP_INDEX_URL` | Python package index |
 | `VAULT_ADDR` | HashiCorp Vault address |
 | `VAULT_TOKEN` | Vault auth (prefer /secrets/ mount) |

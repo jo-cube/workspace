@@ -99,7 +99,8 @@ the non-empty environment token before the file token, and both before a token i
 its own configuration files.
 
 `MCP_TOKEN` lets a [local agent](mcp.md) work in the workspace. It is not a login for
-the browser applications.
+the browser applications. `MCP_READ_PATHS` and `MCP_WRITE_PATHS`
+[open more folders](mcp.md#open-more-folders-to-it) to that agent.
 
 ## Persistent data
 

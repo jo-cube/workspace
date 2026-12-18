@@ -61,7 +61,7 @@ func serve(configFile string) error {
 		_ = killBelow(os.Getpid(), nil)
 		_ = server.Close()
 	}()
-	log.Printf("ready; the agent works in %s", agentFolder)
+	log.Printf("ready; the agent works in %s", strings.Join(append([]string{agentFolder}, usableFolders()...), ", "))
 	if err := server.Serve(listener); !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}

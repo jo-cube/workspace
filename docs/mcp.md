@@ -57,11 +57,64 @@ read-only: for another one, the agent sets `RUSTUP_HOME` to a folder of its own.
 read what you put into its folder, but works on a copy: directories that you
 created are read-only for it.
 
+## Open more folders to it
+
+Two variables name more folders, in the environment or in
+[`config.env`](local-development.md#authentication), several separated by colons:
+
+```bash
+MCP_READ_PATHS='/shared/kafka:/workspace/project'   # read
+MCP_WRITE_PATHS='/fast'                             # read and write
+```
+
+Restart the container after a change. The agent learns from the server which folders it
+has. The log and `just start` say which ones were left out, and why; MCP and the other
+folders work all the same.
+
+- **Not possible:** `/`, `/workspace` and `/secrets` as a whole, `/home/dev`, the
+  configuration file, `/cache`, `/tmp`, `/run`, and system directories, also when a
+  folder only contains one of them or shows the same files from another mount. Name
+  the folder itself, not a link to it.
+- **A folder in `/workspace` or `/secrets`** can be opened for reading. Everything in
+  it counts, such as a `.env` file or the history in `.git`. It cannot be opened for
+  writing, because you would later run what the agent changed; let it work on a clone. Git asks the agent to confirm that it trusts your
+  repository, with the command that it prints.
+- **File permissions still apply,** and the server changes them only for an empty folder
+  in `MCP_WRITE_PATHS`: that becomes the agent's, like `/workspace/agent`. If a folder has
+  files, make it readable or writable for the user or group `agent` (both 1500) yourself.
+- **Programs and repositories in a folder that the agent can write to** may be changed by
+  it. Review them before you run them, as in `/workspace/agent`.
+
+### A fast disk for DuckDB
+
+Mount the disk as a volume, for example at `/fast`, and set `MCP_WRITE_PATHS='/fast'`.
+The agent can keep its databases there. For queries that need more than the memory, put
+this in `/workspace/agent/.home/.duckdbrc`, which the `duckdb` command reads:
+
+```sql
+SET temp_directory = '/fast/duckdb';
+SET memory_limit = '4GB';
+```
+
+Set the limit below the container's memory. DuckDB installs extensions in the agent's home.
+
+## Settings and logins of its own
+
+The agent's home is `/workspace/agent/.home`, and you can create files there in the
+editor. Its commands run in a login shell, so variables go into `.profile`, for example
+`export PGHOST=...`. Tools find their usual files, for example `kcat` its
+`.config/kcat.conf`. The agent must be able to read a file that you create
+(`chmod 640`), and can replace it. Folders that you create there are read-only for it.
+
+**A configuration that contains your login gives the agent that login,** in its home as
+much as in a folder that you open. It can read the password and use it for everything
+that it allows. Create a separate login for the agent, read-only where possible.
+
 ## What it cannot reach
 
 | Not reachable | Because |
 |---------------|---------|
-| Contents of `/home/dev`, `/cache`, `/tmp`, `/run`, `/etc/workspace`, and everything else in `/workspace` | The server locks itself and all its commands into a list of allowed paths with Landlock, a Linux kernel feature. Outside `/workspace/agent`, it can read system directories and tools (`/usr`, `/opt`, the rest of `/etc`) |
+| Contents of `/home/dev`, `/cache`, `/tmp`, `/run`, `/etc/workspace`, and everything else in `/workspace` | The server locks itself and all its commands into a list of allowed paths with Landlock, a Linux kernel feature. Outside `/workspace/agent` and the [folders that you open](#open-more-folders-to-it), it can read system directories and tools (`/usr`, `/opt`, the rest of `/etc`) |
 | root | `agent` has no sudo, and programs cannot gain privileges |
 | The editor and JupyterLab | They ask for a login that the agent does not have |
 | Your processes and their environment, the container's variables | Another user; its commands start with a clean environment |
@@ -110,6 +163,10 @@ the kernel's.
   tasks. Review them first. Git refuses to work in the agent's repositories as
   you ("dubious ownership"), because their configuration can run commands. Keep it
   that way: do not add them to `safe.directory`. Clone them to a folder of your own.
+- **Emptying a file of the image that every user may write to,** with Landlock 3 or
+  newer: the kernel refuses the call, but its overlay file system has already dropped the
+  contents. Files in volumes and those written since the container was created are safe.
+  Do not build files with mode `0666` or `0777` into an image.
 - **Names and settings that every user may see:** the command lines of your
   processes, file names in `/etc/workspace`, whether a path exists, and readable
   files in `/etc` and `/opt`.

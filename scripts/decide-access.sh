@@ -6,12 +6,14 @@
 #   access         login, localhost, open, or closed
 #   app.env        environment for the browser applications, with their credentials; readable by root only
 #   jupyter-token  generated Jupyter token when HASHED_PASSWORD is set without JUPYTER_TOKEN; readable by root only
-#   notice         why the port is closed or MCP is off; empty otherwise
-#   mcp            exists only if MCP is on; see decide-mcp.sh
+#   notice         why the port is closed, MCP is off, or it leaves out a folder; empty otherwise
+#   mcp, mcp-*     exist only if MCP is on; see decide-mcp.sh
 env_password="${PASSWORD:-}"
 env_hashed_password="${HASHED_PASSWORD:-}"
 env_jupyter_token="${JUPYTER_TOKEN:-}"
 env_mcp_token="${MCP_TOKEN:-}"
+env_mcp_read_paths="${MCP_READ_PATHS:-}"
+env_mcp_write_paths="${MCP_WRITE_PATHS:-}"
 env_allow_no_auth="${WORKSPACE_ALLOW_NO_AUTH:-}"
 # Only the launcher knows how the port is published, so the config file has no say in this one.
 bind_address="${WORKSPACE_BIND_ADDRESS:-}"
@@ -77,9 +79,10 @@ printf '%s\n' "$WORKSPACE_ACCESS" > /run/workspace/access
 printf '%s' "${notice:+$notice
 }" > /run/workspace/notice
 # A failure here must not keep the workspace from starting.
-rm -f /run/workspace/mcp
+rm -f /run/workspace/mcp /run/workspace/mcp-*
 if [ -n "$MCP_TOKEN" ]; then
-  MCP_TOKEN="$MCP_TOKEN" /scripts/decide-mcp.sh "$config_file" ||
+  MCP_READ_PATHS="${env_mcp_read_paths:-${MCP_READ_PATHS:-}}" MCP_WRITE_PATHS="${env_mcp_write_paths:-${MCP_WRITE_PATHS:-}}" \
+    MCP_TOKEN="$MCP_TOKEN" /scripts/decide-mcp.sh "$config_file" ||
     echo "workspace: MCP is off: its startup check failed" | tee -a /run/workspace/notice >&2
 fi
 unset MCP_TOKEN

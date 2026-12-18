@@ -3,6 +3,7 @@
 # MCP_TOKEN is set, with the credentials in the environment and the config file as argument.
 #
 # On:  writes the SHA-256 of the token to /run/workspace/mcp, readable by root only.
+#      Also writes the extra folders that the agent may use to mcp-read and mcp-write there.
 # Off: says why in the log and in /run/workspace/notice. The rest of the workspace starts as usual.
 set -eu
 
@@ -44,10 +45,19 @@ for directory in /run/workspace-mcp/jobs /run/workspace-mcp/tmp; do
   [ -d "$directory" ] || { mkdir -m 0700 "$directory" && chown agent:agent "$directory"; }
 done
 
+# An extra folder that cannot be opened must not keep MCP from starting.
+MCP_READ_PATHS="$("$server" folders MCP_READ_PATHS "$config_file" 2>/run/workspace/mcp-notes)" || MCP_READ_PATHS=
+MCP_WRITE_PATHS="$("$server" folders MCP_WRITE_PATHS "$config_file" 2>>/run/workspace/mcp-notes)" || MCP_WRITE_PATHS=
+printf %s "$MCP_READ_PATHS" > /run/workspace/mcp-read
+printf %s "$MCP_WRITE_PATHS" > /run/workspace/mcp-write
+
 note="$(s6-setuidgid agent env -i HOME="$folder/.home" \
+  MCP_READ_PATHS="$MCP_READ_PATHS" MCP_WRITE_PATHS="$MCP_WRITE_PATHS" \
   "$server" jail server "$config_file" "$server" check "$config_file" 2>&1)" || off "$note"
 
 umask 077
 printf %s "$MCP_TOKEN" | sha256sum | cut -d ' ' -f 1 > /run/workspace/mcp
 echo "workspace: MCP is on at /mcp; agents work as the user agent in $folder"
-[ -z "$note" ] || echo "workspace: $note"
+[ -z "$note" ] || printf '%s\n' "$note" >> /run/workspace/mcp-notes
+sed 's/^/workspace: /' /run/workspace/mcp-notes
+sed -n '/^MCP_/s/^/workspace: /p' /run/workspace/mcp-notes >> /run/workspace/notice

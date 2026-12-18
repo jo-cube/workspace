@@ -433,6 +433,61 @@ func TestCompatLibrary(t *testing.T) {
 	}
 }
 
+func TestRefuseFolder(t *testing.T) {
+	table := filepath.Join(t.TempDir(), "mountinfo")
+	// One volume has the home directory and two more folders; one host directory has the workspace and the configuration.
+	os.WriteFile(table, []byte(`1 0 0:30 / / rw - overlay overlay rw
+2 1 8:1 /volume/home /home/dev rw - ext4 /dev/sda rw
+3 1 8:1 /volume/home/sub /usr/share rw - ext4 /dev/sda rw
+4 1 8:1 /volume /usr/lib rw - ext4 /dev/sda rw
+5 1 8:1 /volume/disk /usr/bin rw - ext4 /dev/sda rw
+6 1 0:40 /repo/workspace /workspace rw - virtiofs host rw
+7 1 0:40 /repo/config /etc/workspace ro - virtiofs host ro
+8 1 0:40 /repo /usr/local rw - virtiofs host rw
+9 1 0:40 /repo/workspace/project /usr/sbin rw - virtiofs host rw
+10 1 0:50 / /usr/my\040disk rw - tmpfs tmpfs rw
+`), 0o600)
+	mounts, err := readMounts(table)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := placesOf(mounts, "/usr/my disk/a"); got[0] != (place{"0:50", "/a"}) {
+		t.Errorf("wrong place %v", got)
+	}
+	// These paths exist everywhere, and here stand for folders that the owner names.
+	defer func(list []string) { closed = list }(closed)
+	closed = []string{"/home/dev", "/etc/workspace"}
+	const config = "/etc/workspace/config.env"
+	for _, test := range []struct {
+		path        string
+		read, write bool
+	}{
+		{"/", false, false},
+		{"/home", false, false},
+		{"/usr/share", false, false}, // in the home directory
+		{"/usr/lib", false, false},   // contains the home directory
+		{"/usr/bin", true, true},     // next to it
+		{"/usr", false, false},       // has such mounts inside
+		{"/usr/local", false, false}, // contains the workspace and the configuration
+		{"/usr/sbin", true, false},   // a project
+		{"/opt", true, true},
+		{"opt", false, false},
+		{"/missing", false, false},
+		{"/etc/passwd", false, false},
+		{"/proc/self", false, false}, // a link
+	} {
+		for _, write := range []bool{false, true} {
+			want := test.read
+			if write {
+				want = test.write
+			}
+			if err := refuseFolder(mounts, folder{test.path, write}, config); (err == nil) != want {
+				t.Errorf("%s, write %t: %v", test.path, write, err)
+			}
+		}
+	}
+}
+
 // runFilter does what the kernel does with a filter and one system call.
 func runFilter(t *testing.T, filter []unix.SockFilter, processor, call uint32) uint32 {
 	t.Helper()
