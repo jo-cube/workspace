@@ -23,6 +23,8 @@ jobs:
     timeout-minutes: 10
     outputs:
       version: ${{ steps.meta.outputs.version }}
+      revision: ${{ steps.meta.outputs.revision }}
+      created: ${{ steps.meta.outputs.created }}
       prerelease: ${{ steps.meta.outputs.prerelease }}
       major: ${{ steps.meta.outputs.major }}
       minor_version: ${{ steps.meta.outputs.minor_version }}
@@ -57,8 +59,13 @@ jobs:
           minor="${rest%%.*}"
           minor_version="${major}.${minor}"
 
+          revision="$(git rev-parse HEAD^{commit})"
+          created="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+
           {
             echo "version=$version"
+            echo "revision=$revision"
+            echo "created=$created"
             echo "prerelease=$prerelease"
             echo "major=$major"
             echo "minor_version=$minor_version"
@@ -94,6 +101,9 @@ jobs:
       PUBLISH: "true"
       REGISTRY: ghcr.io/${{ github.repository_owner }}
       TAG: candidate-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.arch }}
+      WORKSPACE_IMAGE_VERSION: ${{ needs.prepare.outputs.version }}
+      WORKSPACE_IMAGE_REVISION: ${{ needs.prepare.outputs.revision }}
+      WORKSPACE_IMAGE_CREATED: ${{ needs.prepare.outputs.created }}
     steps:
       - name: Checkout tag
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -126,7 +136,7 @@ jobs:
 
   # The new images are not trusted yet: they run here, where the token can only read.
   test:
-    needs: build
+    needs: [prepare, build]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     strategy:
@@ -159,6 +169,23 @@ jobs:
             docker tag "$IMAGE@$digest" "$IMAGE_REGISTRY/workspace:$flavor-smoke"
           done
           echo "FULL_IMAGE=$IMAGE@$digest" >> "$GITHUB_ENV"
+
+      - name: Check image labels
+        env:
+          EXPECTED_VERSION: ${{ needs.prepare.outputs.version }}
+          EXPECTED_REVISION: ${{ needs.prepare.outputs.revision }}
+          EXPECTED_CREATED: ${{ needs.prepare.outputs.created }}
+        run: |
+          set -euo pipefail
+          for flavor in code platform full; do
+            img="$IMAGE_REGISTRY/workspace:$flavor-smoke"
+            version="$(docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.version"}}' "$img")"
+            revision="$(docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$img")"
+            created="$(docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.created"}}' "$img")"
+            test "$version" = "$EXPECTED_VERSION"
+            test "$revision" = "$EXPECTED_REVISION"
+            test "$created" = "$EXPECTED_CREATED"
+          done
 
       # Findings are advisory; scanner and database errors stop the release.
       - name: Scan the full image

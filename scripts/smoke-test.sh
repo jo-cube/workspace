@@ -42,6 +42,21 @@ image_for() {
   printf '%s/workspace:%s-smoke' "$IMAGE_REGISTRY" "$1"
 }
 
+check_image_labels() {
+  local img="$1" raw title version revision created source description
+  raw="$(docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.title"}}|{{index .Config.Labels "org.opencontainers.image.version"}}|{{index .Config.Labels "org.opencontainers.image.revision"}}|{{index .Config.Labels "org.opencontainers.image.created"}}|{{index .Config.Labels "org.opencontainers.image.source"}}|{{index .Config.Labels "org.opencontainers.image.description"}}' "$img")"
+  IFS='|' read -r title version revision created source description <<< "$raw"
+  if [ "$title" = workspace ] &&
+    [ "$source" = "https://github.com/jo-cube/workspace" ] &&
+    [ -n "$description" ] &&
+    [ -n "$version" ] && [ "$version" != "26.04" ] &&
+    { [ "$version" != dev ] || [ -z "$created" ]; }; then
+    pass "OCI image labels are set and none are inherited from Ubuntu"
+  else
+    fail "OCI image labels are set and none are inherited from Ubuntu" "$raw"
+  fi
+}
+
 build_flavors() {
   header "Building: $*"
   (
@@ -454,6 +469,7 @@ test_code() {
   local img cid
   img="$(image_for code)"
   header "Testing: code"
+  check_image_labels "$img"
   for cmd in zsh git caddy code-server jq rg fd bat eza; do
     run_check "$img" "$cmd exists" command -v "$cmd"
   done
@@ -510,6 +526,7 @@ test_platform() {
   local img
   img="$(image_for platform)"
   header "Testing: platform"
+  check_image_labels "$img"
 
   run_version "$img" "uv" uv --version
   run_version "$img" "python" python --version
@@ -553,6 +570,7 @@ test_full() {
   local img
   img="$(image_for full)"
   header "Testing: full"
+  check_image_labels "$img"
   run_version "$img" "Trivy" trivy --version
   run_check "$img" "Hyperfine executes and exports JSON v2" "hyperfine --runs 2 --export-json /tmp/hyperfine.json true && jq -e '.schema_version == 2 and (.results[0].measurements | length) == 2 and .results[0].summary.time_wall_clock.count == 2' /tmp/hyperfine.json"
 

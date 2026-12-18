@@ -4,7 +4,8 @@ ARG BASE_IMAGE
 
 FROM ${BASE_IMAGE}
 
-LABEL org.opencontainers.image.source="https://github.com/jo-cube/workspace" \
+LABEL org.opencontainers.image.title="workspace" \
+      org.opencontainers.image.source="https://github.com/jo-cube/workspace" \
       org.opencontainers.image.description="Containerized development workspace images"
 
 ENV STARSHIP_CONFIG=/etc/starship.toml \

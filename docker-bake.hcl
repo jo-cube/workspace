@@ -12,6 +12,18 @@ variable "PUBLISH" {
   default = "false"
 }
 
+variable "WORKSPACE_IMAGE_VERSION" {
+  default = "dev"
+}
+
+variable "WORKSPACE_IMAGE_REVISION" {
+  default = ""
+}
+
+variable "WORKSPACE_IMAGE_CREATED" {
+  default = ""
+}
+
 group "default" {
   targets = ["code"]
 }
@@ -32,13 +44,22 @@ target "code-core" {
   contexts   = { "${REGISTRY}/workspace:base-core" = "target:base-core" }
 }
 
-target "code" {
+target "_runtime" {
   dockerfile = "docker/runtime.Dockerfile"
   context    = "."
-  tags       = ["${REGISTRY}/workspace:code-${TAG}"]
-  args       = { BASE_IMAGE = "${REGISTRY}/workspace:code-core" }
-  contexts   = { "${REGISTRY}/workspace:code-core" = "target:code-core" }
-  output     = PUBLISH == "true" ? [] : ["type=docker"]
+  labels = {
+    "org.opencontainers.image.version"  = WORKSPACE_IMAGE_VERSION
+    "org.opencontainers.image.revision" = WORKSPACE_IMAGE_REVISION
+    "org.opencontainers.image.created"  = WORKSPACE_IMAGE_CREATED
+  }
+  output = PUBLISH == "true" ? [] : ["type=docker"]
+}
+
+target "code" {
+  inherits = ["_runtime"]
+  tags     = ["${REGISTRY}/workspace:code-${TAG}"]
+  args     = { BASE_IMAGE = "${REGISTRY}/workspace:code-core" }
+  contexts = { "${REGISTRY}/workspace:code-core" = "target:code-core" }
 }
 
 target "polyglot-core" {
@@ -56,12 +77,10 @@ target "platform-core" {
 }
 
 target "platform" {
-  dockerfile = "docker/runtime.Dockerfile"
-  context    = "."
-  tags       = ["${REGISTRY}/workspace:platform-${TAG}"]
-  args       = { BASE_IMAGE = "${REGISTRY}/workspace:platform-core" }
-  contexts   = { "${REGISTRY}/workspace:platform-core" = "target:platform-core" }
-  output     = PUBLISH == "true" ? [] : ["type=docker"]
+  inherits = ["_runtime"]
+  tags     = ["${REGISTRY}/workspace:platform-${TAG}"]
+  args     = { BASE_IMAGE = "${REGISTRY}/workspace:platform-core" }
+  contexts = { "${REGISTRY}/workspace:platform-core" = "target:platform-core" }
 }
 
 target "full-core" {
@@ -72,10 +91,8 @@ target "full-core" {
 }
 
 target "full" {
-  dockerfile = "docker/runtime.Dockerfile"
-  context    = "."
-  tags       = ["${REGISTRY}/workspace:full-${TAG}"]
-  args       = { BASE_IMAGE = "${REGISTRY}/workspace:full-core" }
-  contexts   = { "${REGISTRY}/workspace:full-core" = "target:full-core" }
-  output     = PUBLISH == "true" ? [] : ["type=docker"]
+  inherits = ["_runtime"]
+  tags     = ["${REGISTRY}/workspace:full-${TAG}"]
+  args     = { BASE_IMAGE = "${REGISTRY}/workspace:full-core" }
+  contexts = { "${REGISTRY}/workspace:full-core" = "target:full-core" }
 }
