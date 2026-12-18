@@ -7,13 +7,37 @@ Set non-secret image selection in `.env`:
 ```dotenv
 REGISTRY=registry.internal.example.com/workspace
 TAG=latest
-BASE_IMAGE=ghcr.io/jo-cube/workspace:platform-latest
 ```
 
 The Just commands load this file for both Bake and Compose. Exported variables
 take precedence. `just build` builds `${REGISTRY}:${TAG}` from `BASE_IMAGE`;
 `just pull` downloads it; `just start` waits for it to be healthy, building only
 if it is missing locally. `just up` always rebuilds before starting.
+
+### Pin the base image
+
+The default in the `Dockerfile` follows `platform-latest`, so two builds can
+start from different images. For real use, pin a release:
+
+1. Check that the release comes from its repository's release workflow. Releases
+   from `2.0.0` on are signed; the command needs the [GitHub CLI](https://cli.github.com)
+   and prints the digest:
+
+   ```bash
+   gh attestation verify oci://ghcr.io/jo-cube/workspace:platform-<version> \
+     --repo jo-cube/workspace \
+     --signer-workflow jo-cube/workspace/.github/workflows/release-images.yml
+   ```
+
+2. Put the version and that digest in the `Dockerfile`, and commit it:
+
+   ```dockerfile
+   ARG BASE_IMAGE=ghcr.io/jo-cube/workspace:platform-<version>@sha256:<digest>
+   ```
+
+Docker uses the digest; the version is for the reader. To update, repeat both
+steps. `BASE_IMAGE` in `.env` or the environment overrides the pin: use it to try
+another base, not to pin, because `.env` is not in Git and CI would not see it.
 
 ## CA certificates
 
@@ -63,12 +87,15 @@ Put optional code-server and Jupyter credentials in
 
 ```bash
 PASSWORD='change-me'
-JUPYTER_TOKEN='change-me-too'
 ```
 
+This protects code-server and JupyterLab; add `JUPYTER_TOKEN` for a separate
+JupyterLab login. The [startup rule](https://github.com/jo-cube/workspace/blob/main/docs/architecture.md#startup-rule)
+describes who can reach the workspace with and without a credential, and
+`WORKSPACE_ALLOW_NO_AUTH` for use behind your own login proxy.
+
 The directory is gitignored, excluded from the Docker build context, and
-mounted read-only at `/etc/workspace/`. Compose publishes to host loopback by
-default; keep that boundary for passwordless use. Non-empty environment values
+mounted read-only at `/etc/workspace/`. Non-empty environment values
 override matching file variables, but code-server hashes take priority over
 plaintext passwords across sources. Empty environment values do not clear file
 credentials.
@@ -90,7 +117,7 @@ Git user and repository configuration can override these defaults:
 
 ## Package registries
 
-Place non-secret configuration in `config/registry/`:
+Place endpoints and mirrors in `config/registry/`:
 
 ```
 config/registry/
@@ -102,7 +129,15 @@ config/registry/
 └── go.env.example
 ```
 
-Copy examples to real filenames when you want them active:
+Copy examples to real filenames when you want them active, and commit those
+files: CI builds from a clean checkout, so an ignored file would be missing from
+the image without an error.
+
+**Never put a token in them.** They are in Git and in the image. `.npmrc` can name
+a variable, as the example does: write `${NPM_TOKEN}` literally, and npm reads the
+variable when it runs. Set it in `runtime-config/config.env`, which reaches editor
+terminals and notebooks. A file that must contain a token belongs in `secrets/`; for
+example, set `NPM_CONFIG_USERCONFIG=/secrets/.npmrc`.
 
 ```bash
 cp config/registry/pip.conf.example config/registry/pip.conf
@@ -132,6 +167,21 @@ secrets/
 ```
 
 Mounted read-only at `/secrets/` in the container.
+
+## Hardening
+
+Both are off by default, because each takes something away. Uncomment them in
+`compose.yaml`, or set the same on your platform:
+
+- **No sudo:** `security_opt: ["no-new-privileges:true"]`, on Kubernetes
+  `allowPrivilegeEscalation: false`. `dev` can no longer become root, so
+  `apt install`, `tcpdump`, and editing `/etc` stop working; install what people
+  need in the image. Editor extensions and uv, npm, cargo, and SDKMAN installs
+  still work. If you use `HASHED_PASSWORD`, also set `JUPYTER_TOKEN` to log in to
+  JupyterLab: only root can read the generated token.
+- **No port previews:** `CS_DISABLE_PROXY=1`. code-server shows programs that listen
+  on a port under `/code/proxy/<port>/`, on the same origin as the editor and
+  JupyterLab. A script in such a page can therefore use both with your session.
 
 ## Environment variables
 

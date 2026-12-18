@@ -4,34 +4,30 @@ if [ "${ENABLE_JUPYTER}" != "true" ]; then
   exec sleep infinity
 fi
 
+. /run/workspace/app.env
+unset PASSWORD HASHED_PASSWORD
 export HOME=/home/dev
-env_jupyter_token="${JUPYTER_TOKEN:-}"
-env_config_file="${WORKSPACE_CONFIG_FILE:-}"
-config_file="${WORKSPACE_CONFIG_FILE:-/etc/workspace/config.env}"
-if [ -n "$env_config_file" ] && [ ! -r "$config_file" ]; then
-  echo "WORKSPACE_CONFIG_FILE is not readable: $config_file" >&2
-  exit 1
-fi
 
-if [ -r "$config_file" ]; then
-  set -a
-  . "$config_file"
-  set +a
-fi
-
-[ -n "$env_jupyter_token" ] && JUPYTER_TOKEN="$env_jupyter_token"
-
-token_arg=--IdentityProvider.token=
-if [ -n "${JUPYTER_TOKEN:-}" ]; then
-  token_arg=--IdentityProvider.token="$JUPYTER_TOKEN"
-fi
+# Jupyter refuses host names other than localhost unless told otherwise.
+remote=False
+case "$WORKSPACE_ACCESS" in login | open) remote=True ;; esac
 
 cd /workspace || exit 1
+# The token becomes an argument only inside the process: that keeps it out of the process list, and
+# unlike the variable alone, an argument wins over a token in the user's own Jupyter configuration.
 exec s6-setuidgid dev \
-  jupyter-lab \
+  /opt/uv-tools/jupyterlab/bin/python -P -c '
+import os, sys
+from jupyterlab.labapp import main
+# Notebooks inherit this environment, and the token can be the workspace password.
+token = os.environ.pop("JUPYTER_TOKEN")
+# Jupyter strips one pair of quotes and would otherwise expand a leading "~".
+sys.argv.append("--IdentityProvider.token=" + (token and "\"%s\"" % token))
+sys.exit(main())' \
     --ip=127.0.0.1 \
     --port=8888 \
     --no-browser \
     --ServerApp.base_url=/lab \
-    "$token_arg" \
+    --ServerApp.allow_remote_access="$remote" \
+    --ServerApp.trust_xheaders=True \
     --notebook-dir=/workspace

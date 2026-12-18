@@ -3,26 +3,60 @@
 }
 
 :8080 {
-	handle /health {
-		header Content-Type text/plain
-		respond "OK"
-	}
+	# The startup rule sets both variables; see docs/architecture.md. An empty address means all interfaces.
+	bind "{$WORKSPACE_PROXY_BIND:127.0.0.1}"
 
-	@lab path /lab /lab/*
-	handle @lab {
-		reverse_proxy 127.0.0.1:8888
-	}
+	# route keeps file order, so a drop-in cannot take over a path handled above the import.
+	route {
+		# Without a login, a web page must not reach the applications by pointing its own host name at us.
+		@foreign_host expression `"{$WORKSPACE_ACCESS:closed}" == "localhost" && !host("localhost", "127.0.0.1", "::1")`
+		respond @foreign_host "This workspace has no login, so it answers only to localhost. Set PASSWORD to use another host name." 403
 
-	handle /code {
-		redir /code/ 302
-	}
+		# The applications check WebSocket origins themselves.
+		@cross_site {
+			header Sec-Fetch-Site cross-site
+			not method GET HEAD
+		}
+		respond @cross_site "Cross-site request refused." 403
 
-	handle_path /code/* {
-		reverse_proxy 127.0.0.1:8081
-	}
+		# Preserve the last X-Forwarded-Proto value from a TLS-terminating proxy
+		# without trusting X-Forwarded-Host or X-Forwarded-For from clients.
+		map {http.request.header.X-Forwarded-Proto} {forwarded_proto} {
+			"~(?i)(?:^|,)\s*https\s*$" https
+			default http
+		}
 
-	handle {
-		root * /srv
-		file_server
+		request_header -X-Real-Ip
+		request_header -X-Scheme
+		request_header -Forwarded
+
+		handle /health {
+			header Content-Type text/plain
+			respond "OK"
+		}
+
+		@lab path /lab /lab/*
+		handle @lab {
+			reverse_proxy 127.0.0.1:8888 {
+				header_up X-Forwarded-Proto {forwarded_proto}
+			}
+		}
+
+		handle /code {
+			redir * /code/ 302
+		}
+
+		handle_path /code/* {
+			reverse_proxy 127.0.0.1:8081 {
+				header_up X-Forwarded-Proto {forwarded_proto}
+			}
+		}
+
+		import /etc/caddy/conf.d/*.caddy
+
+		handle {
+			root * /srv
+			file_server
+		}
 	}
 }

@@ -1,0 +1,4 @@
+#!/bin/sh
+set -eu
+mkdir -p /run/hello
+echo "hello from the overlay" > /run/hello/message

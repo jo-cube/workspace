@@ -57,6 +57,14 @@ touch /run/lifecycle-init-done
 EOF
 chmod +x "$TEST_DIR/init"
 
+IMAGE_PATH="$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$IMAGE" | sed -n 's/^PATH=//p')"
+mkdir "$TEST_DIR/dev-bin"
+for name in cat chmod chown curl find id mkdir sh sleep timeout; do
+  printf '#!/bin/sh\n/usr/bin/id -u >> "/tmp/lifecycle-ran-as-$(/usr/bin/id -u)"\nexec /usr/bin/%s "$@"\n' "$name" \
+    > "$TEST_DIR/dev-bin/$name"
+done
+chmod -R 0755 "$TEST_DIR/dev-bin"
+
 HOME_VOLUME="$(docker volume create --label "$TEST_LABEL")"
 CACHE_VOLUME="$(docker volume create --label "$TEST_LABEL")"
 
@@ -65,7 +73,8 @@ for phase in fresh reused; do
   CID="$(docker create --pull=never --label "$TEST_LABEL" --stop-timeout 10 \
     --health-interval 1s --health-start-period 1s --health-retries 1 \
     --mount "type=volume,src=$HOME_VOLUME,dst=/home/dev,volume-nocopy" \
-    --mount "type=volume,src=$CACHE_VOLUME,dst=/cache,volume-nocopy" "$IMAGE")"
+    --mount "type=volume,src=$CACHE_VOLUME,dst=/cache,volume-nocopy" \
+    -e "PATH=/opt/dev-bin:$IMAGE_PATH" "$IMAGE")"
   docker cp "$CID:/etc/cont-init.d/00-fix-perms" "$TEST_DIR/fix-perms"
   docker cp "$TEST_DIR/fix-perms" "$CID:/tmp/lifecycle-fix-perms"
   docker cp "$TEST_DIR/init" "$CID:/etc/cont-init.d/00-fix-perms"
@@ -76,6 +85,8 @@ for phase in fresh reused; do
     chmod +x "$TEST_DIR/finish"
     docker cp "$TEST_DIR/finish" "$CID:/etc/s6-overlay/s6-rc.d/$service/finish"
   done
+  # Programs that dev owns come first in PATH, as in platform and full. Each records who runs it.
+  docker cp "$TEST_DIR/dev-bin" "$CID:/opt/"
   docker start "$CID" >/dev/null
   wait_until docker exec "$CID" test -e /run/lifecycle-init-waiting
 
@@ -90,11 +101,27 @@ for phase in fresh reused; do
   docker exec "$CID" touch /run/lifecycle-init-release
   wait_until docker exec "$CID" test -e /run/lifecycle-init-done
   wait_healthy
+  if docker logs "$CID" 2>&1 | grep 'rc.init: warning:' >&2; then
+    echo "s6-overlay reported a startup warning" >&2
+    exit 1
+  fi
   docker exec --user dev "$CID" sh -eu -c '
     for path in /home/dev /home/dev/.local/share /home/dev/.local/state /home/dev/.cache /home/dev/.config /cache /cache/uv /cache/go /cache/gradle; do
-      test -w "$path"
+      [ -L "$path" ] || test -w "$path"
     done'
   echo "  Initialization ordered; enabled applications healthy; persistent directories writable"
+
+  # docker exec uses the image's PATH, so name these programs in full.
+  if docker exec "$CID" /usr/bin/test -e /tmp/lifecycle-ran-as-0; then
+    echo "Root ran a program from a directory that dev controls" >&2
+    exit 1
+  fi
+  docker exec "$CID" /usr/bin/test -e /tmp/lifecycle-ran-as-1000
+  docker exec "$CID" /bin/sh -eu -c '
+    pid="$(/command/s6-svstat -o pid /run/service/caddy)"
+    test "$(/usr/bin/stat -c %U "/proc/$pid")" = caddy
+    ! /usr/bin/find /home/dev -user root | /usr/bin/grep .'
+  echo "  Root uses only its own programs; Caddy runs as its own user; root owns nothing in /home/dev"
 
   if [ "$phase" = fresh ]; then
     docker exec --user dev "$CID" sh -eu -c '
@@ -102,12 +129,16 @@ for phase in fresh reused; do
       printf "%s\n" "# user shell configuration" > /home/dev/.bashrc
       mkdir -p /home/dev/.jupyter
       printf "%s\n" "# user Jupyter configuration" > /home/dev/.jupyter/jupyter_server_config.py
-      printf "%s\n" "persistent cache" > /cache/lifecycle-sentinel'
+      printf "%s\n" "persistent cache" > /cache/lifecycle-sentinel
+      rm -rf /home/dev/.local/state
+      ln -s /etc/ssl /home/dev/.local/state'
     docker exec "$CID" sha256sum /home/dev/.config/code-server/User/settings.json /home/dev/.bashrc \
       /home/dev/.jupyter/jupyter_server_config.py /cache/lifecycle-sentinel > "$TEST_DIR/persistent.sha256"
   else
     docker exec -i "$CID" sha256sum -c < "$TEST_DIR/persistent.sha256"
     echo "  User configuration and cached data survived container replacement"
+    test "$(docker exec "$CID" /usr/bin/stat -c %U /etc/ssl)" = root
+    echo "  Startup did not follow a link out of /home/dev"
 
     # Keep each enabled service down long enough to observe Docker's health state.
     # Then separately kill it while supervision is enabled to prove automatic restart.

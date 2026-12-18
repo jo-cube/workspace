@@ -6,8 +6,9 @@ variable "TAG" {
   default = "latest"
 }
 
+// Empty means the default in the Dockerfile.
 variable "BASE_IMAGE" {
-  default = "ghcr.io/jo-cube/workspace:platform-latest"
+  default = ""
 }
 
 variable "HTTP_PROXY" {
@@ -31,7 +32,7 @@ target "enterprise" {
   context    = "."
   tags       = ["${REGISTRY}:${TAG}"]
   args = {
-    BASE_IMAGE      = BASE_IMAGE
+    BASE_IMAGE      = BASE_IMAGE != "" ? BASE_IMAGE : null
     HTTP_PROXY      = HTTP_PROXY
     HTTPS_PROXY     = HTTPS_PROXY
     NO_PROXY        = NO_PROXY

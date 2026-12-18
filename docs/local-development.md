@@ -8,15 +8,16 @@
 ## Start a workspace
 
 ```bash
-just start           # code, build only if the selected image is missing
+just start           # code, download only if the selected image is missing
 just start platform
 just start full
 ```
 
-Use `just up <flavor>` to rebuild before starting, or `just pull <flavor>` to
-download a published image before `just start <flavor>`. Both start commands
-wait up to 120 seconds for Caddy and every enabled browser service to be
-healthy. A failed build or readiness check returns a failure; inspect
+`just start` uses the local image as it is. Use `just pull <flavor>` to refresh it,
+or `just up <flavor>` to build from this checkout, including your changes, before
+starting. Both start commands wait up to 120 seconds for Caddy and every enabled
+browser service to be healthy. A failed download, build, or readiness check
+returns a failure; for a container that is not ready, inspect
 `just logs`, `just status`, or `just doctor` for details.
 
 ## Access and commands
@@ -60,16 +61,19 @@ JUPYTER_TOKEN='change-me-too'
 ```
 
 This selects `ghcr.io/jo-cube/workspace:full-latest`. To use a specific published
-release, set its `TAG`, then run `just pull` followed by `just start`.
+release, set its `TAG`, then run `just start`.
 Builds, pulls, and startup share the same image selection. See [Images](images.md).
 
 ## Authentication
 
-Set `PASSWORD` or `HASHED_PASSWORD` for code-server, and `JUPYTER_TOKEN` for
-JupyterLab. Unset credentials allow trusted single-user local operation.
-Compose binds to loopback by default. Listen on `0.0.0.0` only behind an
-authenticated workspace proxy such as Coder, or with app credentials and an
-appropriate network/TLS boundary.
+`just start` needs no login on your own machine. Set `PASSWORD` or
+`HASHED_PASSWORD` for code-server, or `JUPYTER_TOKEN` for JupyterLab, and both
+applications require one. Without a credential, the workspace is reachable only
+where that is safe: the [startup rule](architecture.md#startup-rule) has the
+details, including `WORKSPACE_BIND_ADDRESS` and `WORKSPACE_ALLOW_NO_AUTH`. A
+credential does not encrypt traffic; add TLS when you publish the port beyond
+loopback, and have the HTTPS proxy send `X-Forwarded-Proto` so login cookies
+are marked `Secure`.
 
 Credentials can also live in `runtime-config/config.env`:
 
@@ -82,14 +86,17 @@ This optional, trusted shell-format file is gitignored, excluded from the build
 context, and mounted read-only at `/etc/workspace/config.env`. Quote values
 so shell metacharacters stay literal. A deployment can mount it elsewhere
 and set `WORKSPACE_CONFIG_FILE` to that container path. An explicitly selected
-unreadable file prevents the application from starting.
+unreadable file stops the container. The file is read once per container start,
+so restart the container after changing it. Its other variables reach the
+browser applications too.
 
-Non-empty environment values override the same variable in this file; empty
+Non-empty environment values override the same credential in this file; empty
 values leave file credentials in effect. code-server gives `HASHED_PASSWORD`
 priority over `PASSWORD`, even when the password came from the environment and
 the hash came from a file. Its native `config.yaml` hashes also take priority;
 remove an existing hash when switching to a plaintext password. Jupyter uses
-the non-empty environment token before the file token.
+the non-empty environment token before the file token, and both before a token in
+its own configuration files.
 
 ## Persistent data
 
@@ -104,6 +111,10 @@ Image dotfiles seed a new home volume once; image updates preserve user edits.
 Image-owned runtimes live outside `/home/dev`, so they remain available when
 switching flavors or reusing volumes.
 
+Compose limits the workspace to 4096 processes and threads, so runaway code
+cannot take down the Docker host. Raise `pids_limit` in `compose.yaml` if you
+need more.
+
 `just start` makes the workspace bind root writable for the fixed `dev` user.
 This assumes a trusted single-user host; use a deployment-specific UID or
 mount policy on a multi-user host.
@@ -112,9 +123,9 @@ mount policy on a multi-user host.
 just down              # stop, preserve all data
 just reset             # remove home/cache volumes, preserve project files
 just reset-workspace   # also delete ./workspace contents
-just clean-build-cache # prune Docker build cache
-just clean             # reset volumes and prune build cache
 ```
+
+Both reset commands ask first. In a script, confirm with `just --yes reset`.
 
 ## Health and validation
 

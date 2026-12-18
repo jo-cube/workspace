@@ -26,7 +26,7 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
       gcc libc6-dev
 
 # Go
-ARG GO_VERSION=1.27.3
+ARG GO_VERSION=1.27.5
 RUN --mount=type=cache,target=/cache/go-downloads,sharing=locked \
     set -eux; \
     archive="go${GO_VERSION}.linux-${TARGETARCH}.tar.gz"; \
@@ -48,8 +48,8 @@ ENV PATH="/opt/uv-tools/bin:${PATH}" \
     UV_PYTHON_INSTALL_DIR=/opt/uv-python \
     UV_PYTHON_BIN_DIR=/opt/uv-tools/bin
 RUN --mount=type=cache,target=/cache/uv,sharing=locked,uid=1000,gid=1000 \
-    curl -LsSf https://astral.sh/uv/0.13.7/install.sh | env UV_INSTALL_DIR=/opt/uv-tools/bin UV_NO_MODIFY_PATH=1 sh \
-    && uv python install 3.15.2 --default \
+    curl -LsSf https://astral.sh/uv/0.13.15/install.sh | env UV_INSTALL_DIR=/opt/uv-tools/bin UV_NO_MODIFY_PATH=1 sh \
+    && uv python install 3.15.3 --default \
     && uv tool install ipython \
     && uv tool install ruff \
     && uv tool install mypy
@@ -68,7 +68,7 @@ RUN curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-to
     && "$CARGO_HOME/bin/rustup" component add clippy rustfmt
 
 # Node.js via fnm
-ARG NODE_VERSION=26.13.0
+ARG NODE_VERSION=26.15.0
 ARG NPM_VERSION=12.2.2
 RUN curl -fsSL https://fnm.vercel.app/install | bash -s -- --install-dir /opt/fnm --skip-shell \
     && /opt/fnm/fnm install ${NODE_VERSION} \

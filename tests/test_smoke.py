@@ -1,4 +1,4 @@
-"""Check smoke build selection without building or starting containers."""
+"""Check smoke build selection and failure output without building or starting containers."""
 
 import json
 import os
@@ -44,6 +44,27 @@ class SmokeBuildSelectionTests(unittest.TestCase):
                     self.assertFalse(any(call[0] in ("run", "pull") for call in calls))
                     if "--no-build" in args:
                         self.assertFalse(any(call[:2] == ["buildx", "bake"] for call in calls))
+
+    def test_failed_check_prints_its_reason_without_credentials(self):
+        with tempfile.TemporaryDirectory(prefix="workspace-smoke-failure-") as directory:
+            docker = Path(directory) / "docker"
+            docker.write_text("""#!/bin/sh
+[ "$1" = run ] || exit 0
+i=0; while [ $i -lt 50 ]; do echo "noise $i"; i=$((i + 1)); done
+echo "the reason" >&2
+echo "PASSWORD=hunter2"
+echo "http://127.0.0.1:8888/lab?token=hunter2"
+exit 1
+""")
+            docker.chmod(0o755)
+            env = os.environ | {"PATH": directory + os.pathsep + os.environ["PATH"]}
+            result = subprocess.run(["bash", str(ROOT / "scripts/smoke-test.sh"), "--no-build", "code"],
+                                    env=env, text=True, capture_output=True)
+            first_check = result.stdout.split("zsh exists")[1].split("git exists")[0]
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("the reason", first_check)
+            self.assertLessEqual(len(first_check.splitlines()), 22)
+            self.assertNotIn("hunter2", result.stdout + result.stderr)
 
 
 if __name__ == "__main__":

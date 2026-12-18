@@ -1,7 +1,7 @@
-# syntax=docker/dockerfile:1.7
 # Enterprise workspace overlay
 # Builds FROM the generic workspace image and adds enterprise-specific config.
 
+# The only default for the base image; docs/configuration.md shows how to pin it.
 ARG BASE_IMAGE=ghcr.io/jo-cube/workspace:platform-latest
 FROM ${BASE_IMAGE}
 
@@ -26,3 +26,8 @@ COPY config/git/gitconfig /etc/gitconfig
 
 # Enterprise package registry configuration (npm, pip, maven, etc.)
 COPY config/registry/ /etc/enterprise/registry/
+
+# Tools, startup steps, services, routes, and health checks; see rootfs/README.md.
+# The mode makes scripts executable and keeps existing directories readable, whatever the checkout has.
+COPY --chmod=0755 rootfs/ /
+RUN caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile

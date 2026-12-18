@@ -1,6 +1,6 @@
 # compose.yaml
 #
-# Use 'just start [flavor]' to run, building only if needed.
+# Use 'just start [flavor]' to run, downloading the image if it is missing.
 # Or: docker buildx bake <flavor> && FLAVOR=<flavor> docker compose up -d --no-build
 
 services:
@@ -18,7 +18,11 @@ services:
       - PASSWORD
       - HASHED_PASSWORD
       - JUPYTER_TOKEN
+      - WORKSPACE_ALLOW_NO_AUTH
+      # Tells the startup rule how the port above is published.
+      - WORKSPACE_BIND_ADDRESS=${WORKSPACE_BIND_ADDRESS:-127.0.0.1}
     hostname: workspace
+    pids_limit: 4096
 
 volumes:
   home:

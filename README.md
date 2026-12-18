@@ -18,20 +18,17 @@ Containerized development workspace images and an enterprise overlay template.
 just start           # code
 just start platform
 just start full
-
-# Use a published image without a local build
-just pull platform
-just start platform
 ```
 
-`just start` builds only when the selected local image is missing. Use
-`just up <flavor>` to rebuild. Both wait for the proxy and enabled browser
-services to be healthy. Builds go through `docker buildx bake`.
+`just start` downloads the published image when it is missing locally, and never
+builds. Use `just up <flavor>` to build from this checkout and start the result.
+Both wait for the proxy and enabled browser services to be healthy.
 
 Images use `<flavor>-<tag>`, such as `platform-latest`. Set `FLAVOR`, `TAG`, and
 `REGISTRY` in `.env` to use the same selection for builds, pulls, and startup;
 shell environment values take precedence. For a specific release, set
-`TAG=1.3.0`, then run `just pull` and `just start`.
+`TAG=1.3.0`, then run `just start`. Use `just pull` to refresh a moving tag such
+as `latest`.
 
 Use `just shell` for an interactive terminal, or `just exec <command> ...` to
 run a command as `dev` in `/workspace`, including pipelines:
@@ -71,25 +68,26 @@ hide them.
 
 ## Optional auth
 
-Compose binds to `127.0.0.1` by default, so code-server and JupyterLab can run
-without app-level auth for trusted single-user local use. To enable protection,
-set variables in `.env` or `runtime-config/config.env`:
+`just start` publishes the workspace on `127.0.0.1` and needs no login there. To
+require one, set a password in `.env` or `runtime-config/config.env`; it
+protects code-server and JupyterLab:
 
 ```bash
 PASSWORD='change-me'
-JUPYTER_TOKEN='change-me-too'
 ```
 
-Use `HASHED_PASSWORD` instead of `PASSWORD` when you already have a code-server
-password hash. Caddy only routes traffic; code-server and JupyterLab own login
-behavior.
+`HASHED_PASSWORD` takes a code-server password hash instead, and `JUPYTER_TOKEN`
+sets a separate login for JupyterLab.
+
+Without a login, the workspace is not reachable from other machines, even with
+`WORKSPACE_BIND_ADDRESS=0.0.0.0`. The
+[startup rule](docs/architecture.md#startup-rule) explains this, its limits, and
+how to run without a login behind your own login proxy. A login does not encrypt
+traffic; add TLS when you publish the port beyond loopback, and have the HTTPS
+proxy send `X-Forwarded-Proto`.
 
 `runtime-config/` is mounted read-only at `/etc/workspace` and excluded from
 Git and the Docker build context.
-
-To listen beyond loopback, set `WORKSPACE_BIND_ADDRESS=0.0.0.0` only behind an
-authenticated workspace proxy such as Coder, or after configuring app
-credentials and an appropriate network/TLS boundary.
 
 ## Enterprise overlay
 
@@ -121,9 +119,16 @@ platform secret store.
 
 ## More docs
 
+- [Upgrading from v1.5.1](docs/upgrading.md)
 - [Images](docs/images.md)
 - [Local development](docs/local-development.md)
 - [Tool manifest](docs/tools.md)
 - [Architecture](docs/architecture.md)
 - [Coder integration](docs/coder.md)
 - [Releasing](docs/releasing.md)
+
+## Licence
+
+This repository is licensed under [Apache-2.0](LICENSE). The images bundle
+third-party tools that keep their own licences; `mc` in `platform` and `full`,
+for example, is AGPL-3.0.

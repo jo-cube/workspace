@@ -23,13 +23,17 @@ build-all:
 up target=flavor: (build target)
     just start "$1"
 
-# Start a flavor, building only when the selected image is missing
+# Start a flavor, downloading the selected image when it is missing
 start target=flavor: (_validate-flavor target)
     @image="${REGISTRY}/workspace:${1}-${TAG}"; \
-    if ! docker image inspect "$image" >/dev/null 2>&1; then just build "$1"; fi; \
+    if ! docker image inspect "$image" >/dev/null 2>&1; then \
+        FLAVOR="$1" docker compose pull workspace || { \
+            echo "Could not download $image. Check TAG and REGISTRY, or build it here: just build $1" >&2; exit 1; }; \
+    fi; \
     mkdir -p workspace runtime-config; \
     chmod 0777 workspace; \
-    FLAVOR="$1" docker compose up --wait --wait-timeout 120 --no-build
+    FLAVOR="$1" docker compose up --wait --wait-timeout 120 --no-build; \
+    docker compose exec -T workspace sh -c 'cat /run/workspace/notice 2>/dev/null || true' </dev/null >&2 || true
 
 # Pull a published flavor at TAG without building locally
 pull target=flavor: (_validate-flavor target)
@@ -57,36 +61,24 @@ status:
 
 # Run health checks inside the container
 doctor:
-    docker compose exec -T workspace bash /scripts/doctor.sh
+    docker compose exec -T workspace /bin/bash /scripts/doctor.sh
 
 # Check the proxy and every enabled browser service
 health:
     @docker compose exec -T workspace /scripts/healthcheck.sh
     @echo "workspace healthy"
 
-# Push a specific flavor to registry
-push target=flavor: (_validate-flavor target)
-    docker buildx bake "$1" --push
-
-# Push all images to registry
-push-all:
-    docker buildx bake all --push
-
-# Reset runtime data, keep build cache
+# Reset runtime data, keep workspace files and build cache
+[confirm("Delete this workspace's container and its home and cache volumes? [y/N]")]
 reset:
     docker compose down -v
 
 # Reset runtime data and bind-mounted workspace files, keep build cache
-reset-workspace: reset
+[confirm("Delete this workspace's container, its home and cache volumes, and ALL files in ./workspace? [y/N]")]
+reset-workspace:
+    docker compose down -v
     mkdir -p workspace
     find workspace -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
-
-# Remove Docker build cache
-clean-build-cache:
-    docker builder prune -f
-
-# Remove runtime data and Docker build cache
-clean: reset clean-build-cache
 
 _validate-flavor target:
     @case "$1" in code|platform|full) ;; *) echo "Unsupported flavor: $1 (expected code, platform, or full)" >&2; exit 1 ;; esac

@@ -6,5 +6,7 @@ workspace/
 runtime-config/
 secrets/
 .env*
+**/.DS_Store
 config/ca-certificates/*
 !config/ca-certificates/*.crt
+rootfs/README.md

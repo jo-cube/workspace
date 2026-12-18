@@ -4,35 +4,18 @@ if [ "${ENABLE_CODE}" != "true" ]; then
   exec sleep infinity
 fi
 
+. /run/workspace/app.env
+unset JUPYTER_TOKEN
 export HOME=/home/dev
 export PORT=8081
 
-env_password="${PASSWORD:-}"
-env_hashed_password="${HASHED_PASSWORD:-}"
-env_config_file="${WORKSPACE_CONFIG_FILE:-}"
-config_file="${WORKSPACE_CONFIG_FILE:-/etc/workspace/config.env}"
-if [ -n "$env_config_file" ] && [ ! -r "$config_file" ]; then
-  echo "WORKSPACE_CONFIG_FILE is not readable: $config_file" >&2
-  exit 1
-fi
-
-if [ -r "$config_file" ]; then
-  set -a
-  . "$config_file"
-  set +a
-fi
-
-[ -n "$env_password" ] && PASSWORD="$env_password"
-[ -n "$env_hashed_password" ] && HASHED_PASSWORD="$env_hashed_password"
-
 auth=none
-if [ -n "${PASSWORD:-}" ] || [ -n "${HASHED_PASSWORD:-}" ]; then
-  auth=password
-fi
+[ "$WORKSPACE_ACCESS" != login ] || auth=password
 
-mkdir -p /home/dev/.config/code-server/User
-if [ ! -f /home/dev/.config/code-server/User/settings.json ]; then
-  cat > /home/dev/.config/code-server/User/settings.json <<'EOF'
+# dev writes its own files: root would follow links that dev placed there.
+s6-setuidgid dev sh -c '
+  cd /home/dev && mkdir -p .config/code-server/User && cd .config/code-server/User || exit
+  [ -e settings.json ] || cat > settings.json' <<'EOF'
 {
   "terminal.integrated.defaultProfile.linux": "zsh",
   "terminal.integrated.profiles.linux": {
@@ -45,8 +28,6 @@ if [ ! -f /home/dev/.config/code-server/User/settings.json ]; then
   "workbench.startupEditor": "none"
 }
 EOF
-  chown -R dev:dev /home/dev/.config/code-server
-fi
 
 exec s6-setuidgid dev \
   code-server \

@@ -66,8 +66,8 @@ update, SUBNET, licensing, and telemetry services. Server-specific behavior is
 best effort: check the [compatibility notes](https://silo.pgsty.com/compatibility/mcli/)
 and test against your server version. No user configuration is migrated.
 
-grpcurl retains a temporary `x/net` override for HTTP/2 fixes absent from
-its current release.
+grpcurl is built with a newer `x/net` than its current release requires, for
+security fixes.
 
 Hyperfine 2 executes commands directly by default. Shell operators and expansion
 require an explicit shell choice, such as `-S` or `--shell bash`.

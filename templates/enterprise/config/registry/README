@@ -1,7 +1,8 @@
 # Enterprise package registry configuration.
 # These files are copied to /etc/enterprise/registry/ and the same host
 # directory is mounted there by compose for local overrides.
-# Commit endpoints and mirrors here, not credentials.
+# Commit the real files: CI builds from a clean checkout.
+# Never write a token into them; they end up in Git and in the image.
 
 # Typical files to copy from examples:
 # - .npmrc.example -> .npmrc
