@@ -288,6 +288,116 @@ test_access() {
   docker rm -f "$localhost" "$open" >/dev/null
 }
 
+# Run a command as an MCP client would, and print the reply.
+mcp_run() {
+  docker exec "$1" sh -euc '
+    jq -n --arg command "$2" "{jsonrpc: \"2.0\", id: 1, method: \"tools/call\",
+        params: {name: \"run\", arguments: {command: \$command, wait_seconds: 10}}}" |
+      curl --noproxy "*" -sS --max-time 20 -H "Authorization: Bearer $1" -H "Content-Type: application/json" \
+        -H "Accept: application/json, text/event-stream" --data-binary @- http://127.0.0.1:8080/mcp |
+      jq -r ".result.content[0].text"
+  ' sh "$2" "$3" 2>&1
+}
+
+test_mcp() {
+  local img="$1" token=smoke-mcp-token-0123456789abcdef cid out scenario
+  header "Testing: MCP"
+  cid="$(docker create --label "$SMOKE_LABEL" -e CONTAINER_VARIABLE=visible "$img")"
+  # Every file mode is wide open, so that only the jail protects the owner's files.
+  printf '%s\n' "PASSWORD='mcp-password'" "MCP_TOKEN='$token'" > "$SMOKE_DIR/config.env"
+  mkdir "$SMOKE_DIR/mcp-config" && mv "$SMOKE_DIR/config.env" "$SMOKE_DIR/mcp-config/"
+  chmod 0755 "$SMOKE_DIR/mcp-config" && chmod 0644 "$SMOKE_DIR/mcp-config/config.env"
+  docker cp "$SMOKE_DIR/mcp-config" "$cid:/etc/workspace"
+  docker start "$cid" >/dev/null
+  wait_for_url "$cid" http://127.0.0.1:8081/healthz && wait_for_url "$cid" http://127.0.0.1:8080/health || true
+  docker exec --user dev "$cid" sh -euc '
+    mkdir /workspace/project
+    echo owner-data | tee /workspace/project/data /home/dev/login >/dev/null
+    chmod -R a+rwX /workspace/project
+    chmod a+rx /home/dev && chmod a+r /home/dev/login'
+
+  out="$(mcp_run "$cid" "$token" 'id -un; pwd; echo text > file && cat file; env')"
+  if grep -qx agent <<< "$out" && grep -qx /workspace/agent <<< "$out" && grep -qx text <<< "$out" &&
+    ! grep -q CONTAINER_VARIABLE <<< "$out"; then
+    pass "MCP runs commands as agent in its folder, without the container's variables"
+  else
+    fail "MCP runs commands as agent in its folder, without the container's variables" "$out"
+  fi
+
+  set -- -X POST http://127.0.0.1:8080/mcp
+  expect_status "MCP refuses a request without a token" 401 "$cid" "$@"
+  expect_status "MCP refuses the workspace password" 401 "$cid" -H 'Authorization: Bearer mcp-password' "$@"
+  expect_status "MCP refuses a foreign Origin" 403 "$cid" -H "Authorization: Bearer $token" -H 'Origin: https://other.example.com' "$@"
+
+  out="$(mcp_run "$cid" "$token" '
+    try() { "$@" >/dev/null 2>&1 && echo "REACHED: $*"; }
+    try cat /workspace/project/data
+    try touch /workspace/project/new
+    try cat /home/dev/login
+    try cat /etc/workspace/config.env
+    try cat /run/workspace/app.env
+    for process in /proc/[0-9]*; do
+      [ "$(stat -c %U "$process")" = agent ] || try grep -qa . "$process/environ"
+    done
+    server="$(pgrep -xf "/usr/local/libexec/workspace-mcp serve .*")"
+    [ -n "$server" ] || echo "REACHED: no server found to test"
+    try grep -qa . "/proc/$server/environ"
+    try sudo -n true
+    try kill -0 "$(pgrep -o -u dev)"
+    try touch /run/workspace-mcp/socket2
+    echo finished')"
+  if grep -qx finished <<< "$out" && ! grep -q REACHED <<< "$out"; then
+    pass "the agent cannot reach the owner's files, credentials, processes, or root"
+  else
+    fail "the agent cannot reach the owner's files, credentials, processes, or root" "$out"
+  fi
+
+  out="$(mcp_run "$cid" "$token" '(setsid sleep 4242 &) ; (setsid sleep 4242 &) ; pgrep -c -f "^sleep 4242"')"
+  out="$out
+$(docker exec "$cid" sh -euc '
+    jq -n --arg job "$2" "{jsonrpc: \"2.0\", id: 1, method: \"tools/call\", params: {name: \"stop\", arguments: {job: \$job}}}" |
+      curl --noproxy "*" -sS --max-time 20 -H "Authorization: Bearer $1" -H "Content-Type: application/json" \
+        -H "Accept: application/json, text/event-stream" --data-binary @- http://127.0.0.1:8080/mcp
+    ! pgrep -f "^sleep 4242" || echo LEFT' sh "$token" "$(sed -n '1s/^job \([^:]*\):.*/\1/p' <<< "$out")" 2>&1)"
+  if grep -qx 2 <<< "$out" && grep -q 'stopped: by request' <<< "$out" && ! grep -q LEFT <<< "$out"; then
+    pass "stopping a job ends detached processes too"
+  else
+    fail "stopping a job ends detached processes too" "$out"
+  fi
+
+  out="$(docker logs "$cid" 2>&1)"
+  if grep -q 'mcp: run .*id -un' <<< "$out" && ! grep -qF "$token" <<< "$out"; then
+    pass "the log has the commands, but not the token"
+  else
+    fail "the log has the commands, but not the token"
+  fi
+  if docker exec "$cid" /scripts/healthcheck.sh &&
+    docker exec "$cid" /command/s6-svc -wD -T 10000 -d /run/service/mcp &&
+    ! docker exec "$cid" /scripts/healthcheck.sh 2>/dev/null; then
+    pass "the health check covers MCP"
+  else
+    fail "the health check covers MCP"
+  fi
+  docker rm -f "$cid" >/dev/null
+
+  for scenario in login token; do
+    case "$scenario" in
+      login) set -- -e "MCP_TOKEN=$token" -e WORKSPACE_ALLOW_NO_AUTH=true ;;
+      token) set -- -e MCP_TOKEN=short -e PASSWORD=mcp-password ;;
+    esac
+    cid="$(docker run -d --label "$SMOKE_LABEL" "$@" "$img")"
+    wait_for_url "$cid" http://127.0.0.1:8080/health || true
+    out="$(docker logs "$cid" 2>&1)"
+    if grep -qi "workspace: MCP is off: .*$scenario" <<< "$out"; then
+      pass "MCP stays off and says why (no proper $scenario)"
+    else
+      fail "MCP stays off and says why (no proper $scenario)" "$out"
+    fi
+    expect_status "/mcp does not exist while MCP is off" 404 "$cid" -X POST http://127.0.0.1:8080/mcp
+    docker rm -f "$cid" >/dev/null
+  done
+}
+
 test_jupyter_auth() {
   local img="$1" scenario env_hash cid expected rejected log
   header "Testing: Jupyter credentials"
@@ -549,6 +659,7 @@ test_code() {
   docker rm -f "$cid" &>/dev/null || true
 
   test_code_auth "$img"
+  test_mcp "$img"
   test_requirements "$img"
 }
 
