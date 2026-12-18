@@ -3,18 +3,24 @@ package main
 import (
 	"context"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
+	"unsafe"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"golang.org/x/sys/unix"
 )
 
 const testToken = "0123456789abcdefghijklmnopqrstuvwxyz"
@@ -23,6 +29,15 @@ const testToken = "0123456789abcdefghijklmnopqrstuvwxyz"
 func TestMain(m *testing.M) {
 	if len(os.Args) > 1 && (os.Args[1] == "jail" || os.Args[1] == "supervise") {
 		main()
+		os.Exit(0)
+	}
+	if len(os.Args) > 1 && os.Args[1] == "old-jail" {
+		newestLandlock = 1
+		fmt.Println(jail(false, "/etc/workspace/config.env", os.Args[2:]))
+		os.Exit(1)
+	}
+	if len(os.Args) > 1 && os.Args[1] == "empty" {
+		emptyFile(os.Args[2], os.Args[3])
 		os.Exit(0)
 	}
 	os.Exit(m.Run())
@@ -216,6 +231,116 @@ func TestJobs(t *testing.T) {
 	}
 	if _, err := js.start("true", agentFolder, "", time.Minute); err == nil {
 		t.Error("more jobs than allowed")
+	}
+}
+
+// emptyFile tries, inside a jail, every way to empty the file outside, and what must still work on the file own.
+func emptyFile(outside, own string) {
+	show := func(name string, errno error) { fmt.Printf("%s: %v\n", name, errno) }
+	path := func(p string) uintptr {
+		b, _ := unix.BytePtrFromString(p)
+		return uintptr(unsafe.Pointer(b))
+	}
+	open := func(call openCall, file string, flags int) error {
+		args := [3]uintptr{path(file), uintptr(flags)}
+		if call.flags == 2 {
+			cwd := unix.AT_FDCWD
+			args = [3]uintptr{uintptr(cwd), path(file), uintptr(flags)}
+		}
+		fd, _, errno := unix.Syscall6(uintptr(call.call), args[0], args[1], args[2], 0, 0, 0)
+		if errno != 0 {
+			return errno
+		}
+		return unix.Close(int(fd))
+	}
+	show("truncate", unix.Truncate(outside, 0))
+	for _, call := range openCalls {
+		for access := range 4 {
+			show(fmt.Sprintf("open outside %d/%d", call.flags, access), open(call, outside, access|unix.O_TRUNC))
+			show(fmt.Sprintf("open own %d/%d", call.flags, access), open(call, own, access|unix.O_TRUNC))
+		}
+	}
+	_, err := unix.Openat2(unix.AT_FDCWD, outside, &unix.OpenHow{Flags: unix.O_ACCMODE | unix.O_TRUNC})
+	show("openat2", err)
+	var params [120]byte
+	_, _, errno := unix.Syscall(unix.SYS_IO_URING_SETUP, 1, uintptr(unsafe.Pointer(&params)), 0)
+	show("io_uring", errno)
+	_, _, errno = unix.Syscall(unix.SYS_TRUNCATE|1<<30, path(outside), 0, 0)
+	show("x32", errno)
+	_, err = unix.KeyctlInt(unix.KEYCTL_SESSION_TO_PARENT, 0, 0, 0, 0)
+	show("keyctl", err)
+	show("move", unix.Rename(own, filepath.Join(agentHome, "moved")))
+}
+
+// The jail must hold on a kernel with the first version of Landlock too. This kernel is newer, so the jail
+// only asks for the rights of that version.
+func TestOldLandlock(t *testing.T) {
+	for _, dir := range []string{agentFolder, tmpDir} {
+		if _, err := os.Stat(dir); err != nil {
+			t.Skip(err)
+		}
+	}
+	dir, err := os.MkdirTemp(agentFolder, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(dir)
+	if err := os.MkdirAll(agentHome, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	outside, own, program := filepath.Join(t.TempDir(), "outside"), filepath.Join(dir, "own"), filepath.Join(dir, "program")
+	self, err := os.ReadFile("/proc/self/exe")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for path, data := range map[string][]byte{outside: []byte("data"), own: []byte("data"), program: self} {
+		if err := os.WriteFile(path, data, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	out, err := exec.Command("/proc/self/exe", "old-jail", program, "empty", outside, own).CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	want := fmt.Sprintf("truncate: %v\n", unix.EACCES)
+	for _, call := range openCalls {
+		for access := range 4 {
+			var allowed error
+			if access == unix.O_RDONLY || access == unix.O_ACCMODE {
+				allowed = unix.EACCES
+			}
+			want += fmt.Sprintf("open outside %d/%d: %v\nopen own %d/%d: %v\n",
+				call.flags, access, unix.EACCES, call.flags, access, allowed)
+		}
+	}
+	want += fmt.Sprintf("openat2: %v\nio_uring: %v\nx32: %v\nkeyctl: %v\nmove: %v\n",
+		unix.ENOSYS, unix.ENOSYS, unix.ENOSYS, unix.EPERM, unix.EXDEV)
+	if string(out) != want {
+		t.Errorf("got\n%s\nwant\n%s", out, want)
+	}
+	if data, _ := os.ReadFile(outside); string(data) != "data" {
+		t.Errorf("the file outside now has %q", data)
+	}
+
+	if runtime.GOARCH != "amd64" {
+		return
+	}
+	source := filepath.Join(t.TempDir(), "main.go")
+	if err := os.WriteFile(source, []byte("package main\n\nfunc main() {}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	build := exec.Command("go", "build", "-o", program, source)
+	build.Env = append(os.Environ(), "GOARCH=386", "CGO_ENABLED=0")
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if err := exec.Command(program).Run(); err != nil {
+		t.Skipf("this machine runs no 32-bit programs: %v", err)
+	}
+	err = exec.Command("/proc/self/exe", "old-jail", program).Run()
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || exit.Sys().(syscall.WaitStatus).Signal() != unix.SIGSYS {
+		t.Errorf("a 32-bit program: %v", err)
 	}
 }
 

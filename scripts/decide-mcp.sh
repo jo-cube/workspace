@@ -44,9 +44,10 @@ for directory in /run/workspace-mcp/jobs /run/workspace-mcp/tmp; do
   [ -d "$directory" ] || { mkdir -m 0700 "$directory" && chown agent:agent "$directory"; }
 done
 
-reason="$(s6-setuidgid agent env -i HOME="$folder/.home" \
-  "$server" jail server "$config_file" "$server" check "$config_file" 2>&1)" || off "$reason"
+note="$(s6-setuidgid agent env -i HOME="$folder/.home" \
+  "$server" jail server "$config_file" "$server" check "$config_file" 2>&1)" || off "$note"
 
 umask 077
 printf %s "$MCP_TOKEN" | sha256sum | cut -d ' ' -f 1 > /run/workspace/mcp
 echo "workspace: MCP is on at /mcp; agents work as the user agent in $folder"
+[ -z "$note" ] || echo "workspace: $note"

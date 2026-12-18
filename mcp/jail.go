@@ -15,9 +15,6 @@ import (
 )
 
 const (
-	// Version 3 (Linux 6.2) is the first that also covers truncating a file.
-	minLandlock = 3
-
 	readAccess = unix.LANDLOCK_ACCESS_FS_EXECUTE | unix.LANDLOCK_ACCESS_FS_READ_FILE | unix.LANDLOCK_ACCESS_FS_READ_DIR
 	// Every right that version 3 knows.
 	allAccess = unix.LANDLOCK_ACCESS_FS_TRUNCATE<<1 - 1
@@ -27,6 +24,18 @@ const (
 
 	maxProcesses = 2048
 )
+
+// The newest Landlock version that the jail makes use of. Tests lower it to act like an older kernel.
+var newestLandlock = 3
+
+// landlockVersion returns 0 if the kernel has no Landlock or it is switched off.
+func landlockVersion() int {
+	version, _, errno := unix.Syscall(unix.SYS_LANDLOCK_CREATE_RULESET, 0, 0, unix.LANDLOCK_CREATE_RULESET_VERSION)
+	if errno != 0 {
+		return 0
+	}
+	return min(int(version), newestLandlock)
+}
 
 // jail replaces this process with args, locked into the allowed paths for good, children included.
 //
@@ -55,11 +64,17 @@ func jail(server bool, configFile string, args []string) error {
 }
 
 func landlock(server bool, configFile string) error {
-	abi, _, errno := unix.Syscall(unix.SYS_LANDLOCK_CREATE_RULESET, 0, 0, unix.LANDLOCK_CREATE_RULESET_VERSION)
-	if errno != 0 || abi < minLandlock {
-		return errors.New("this kernel cannot lock the agent out of your files: that needs Landlock, switched on, and Linux 6.2 or newer")
+	var handled uint64 = allAccess
+	version := landlockVersion()
+	switch version {
+	case 0:
+		return errors.New("this kernel cannot lock the agent out of your files: that needs Landlock, switched on, and Linux 5.13 or newer")
+	case 1: // refuses to move or link a file into another directory, whatever the rules say
+		handled &^= unix.LANDLOCK_ACCESS_FS_REFER | unix.LANDLOCK_ACCESS_FS_TRUNCATE
+	case 2:
+		handled &^= unix.LANDLOCK_ACCESS_FS_TRUNCATE
 	}
-	attr := unix.LandlockRulesetAttr{Handled_access_fs: allAccess}
+	attr := unix.LandlockRulesetAttr{Handled_access_fs: handled}
 	ruleset, _, errno := unix.Syscall(unix.SYS_LANDLOCK_CREATE_RULESET, uintptr(unsafe.Pointer(&attr)), unsafe.Sizeof(attr.Handled_access_fs), 0)
 	if errno != 0 {
 		return fmt.Errorf("cannot create the Landlock rules: %w", errno)
@@ -71,7 +86,7 @@ func landlock(server bool, configFile string) error {
 		write = append(write, jobDir)
 	}
 	for _, path := range write {
-		if err := allow(int(ruleset), path, allAccess); err != nil {
+		if err := allow(int(ruleset), path, handled); err != nil {
 			return err
 		}
 	}
@@ -94,6 +109,11 @@ func landlock(server bool, configFile string) error {
 	}
 	if _, _, errno := unix.Syscall(unix.SYS_LANDLOCK_RESTRICT_SELF, ruleset, 0, 0); errno != 0 {
 		return fmt.Errorf("cannot apply the Landlock rules: %w", errno)
+	}
+	if version < 3 {
+		if err := closeLandlockGaps(); err != nil {
+			return fmt.Errorf("cannot refuse the system calls that Landlock does not cover on this kernel: %w", err)
+		}
 	}
 	return nil
 }
@@ -138,7 +158,7 @@ func allow(ruleset int, path string, access uint64) error {
 	return nil
 }
 
-// check runs inside the jail, before the server is switched on.
+// check runs inside the jail, before the server is switched on. It prints what the log should say about this kernel.
 func check(configFile string) error {
 	for _, path := range []string{configFile, "/workspace", "/home/dev", "/run/workspace"} {
 		file, err := os.Open(path)
@@ -158,5 +178,8 @@ func check(configFile string) error {
 		return fmt.Errorf("the agent cannot use its folder: %w", err)
 	}
 	file.Close()
+	if version := landlockVersion(); version < 3 {
+		fmt.Printf("this kernel has version %d of Landlock; your files are as safe as with a newer one, but some programs of the agent fail, such as tar (https://github.com/jo-cube/workspace/blob/main/docs/mcp.md#older-kernels)\n", version)
+	}
 	return os.Remove(file.Name())
 }
