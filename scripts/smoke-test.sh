@@ -203,7 +203,7 @@ test_code_auth() {
         has_secure "$cookie"
         cookie="$(login_cookie -H "X-Forwarded-Proto: https" -H "X-Forwarded-Proto: http")"
         if has_secure "$cookie"; then exit 1; fi
-        cookie="$(login_cookie -H "X-Forwarded-Proto: https" -H "Forwarded: proto=http")"
+        cookie="$(login_cookie -H "X-Forwarded-Proto: https" -H "Forwarded: proto=http" -H "X-Scheme: http")"
         has_secure "$cookie"
       ' sh "$expected"; then
         pass "code-server marks the login cookie Secure only behind HTTPS"
@@ -328,7 +328,7 @@ test_jupyter_auth() {
         has_secure "$cookie"
         cookie="$(login_cookie -H "X-Forwarded-Proto: https" -H "X-Forwarded-Proto: http")"
         if has_secure "$cookie"; then exit 1; fi
-        cookie="$(login_cookie -H "X-Forwarded-Proto: https" -H "X-Scheme: http")"
+        cookie="$(login_cookie -H "X-Forwarded-Proto: https" -H "X-Scheme: http" -H "Forwarded: proto=http")"
         has_secure "$cookie"
       ' sh "$expected"; then
         pass "Jupyter marks the login cookie Secure only behind HTTPS"

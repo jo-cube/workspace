@@ -223,6 +223,9 @@ handle /hello {
   can reach port 8080 can use the route. The service behind it must check access
   itself, including the `Origin` of WebSocket connections. Its pages also share
   an origin with code-server and JupyterLab, so serve only content you trust.
+- Caddy strips `X-Real-Ip`, `X-Scheme`, and `Forwarded` before every route. To
+  tell a proxied service about HTTPS, add `header_up X-Forwarded-Proto {forwarded_proto}`
+  to `reverse_proxy`; without it, Caddy sends `http`.
 - Caddy runs as the user `caddy`. It must be able to read the route files and
   anything they serve; it cannot read `/home/dev`.
 - The first match wins, in file-name order and then in order within the file.

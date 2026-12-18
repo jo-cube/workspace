@@ -26,6 +26,10 @@
 			default http
 		}
 
+		request_header -X-Real-Ip
+		request_header -X-Scheme
+		request_header -Forwarded
+
 		handle /health {
 			header Content-Type text/plain
 			respond "OK"
@@ -35,8 +39,6 @@
 		handle @lab {
 			reverse_proxy 127.0.0.1:8888 {
 				header_up X-Forwarded-Proto {forwarded_proto}
-				header_up -X-Real-Ip
-				header_up -X-Scheme
 			}
 		}
 
@@ -47,7 +49,6 @@
 		handle_path /code/* {
 			reverse_proxy 127.0.0.1:8081 {
 				header_up X-Forwarded-Proto {forwarded_proto}
-				header_up -Forwarded
 			}
 		}
 
