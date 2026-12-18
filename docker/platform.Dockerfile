@@ -145,9 +145,22 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
       > /etc/apt/sources.list.d/github-cli.list \
     && apt-get update && apt-get install -y --no-install-recommends gh
 
-# just (install script is arch-aware)
-RUN curl -fsSL https://just.systems/install.sh | bash -s -- --to /usr/local/bin \
-    && just --version
+# just
+ARG JUST_VERSION=1.59.0
+RUN set -eux; \
+    source /etc/arch-env; \
+    case "$TARGETARCH" in \
+      amd64) checksum=409044617b6f06517c1035e55ca38c8c856ff8b650e41bc2aa1ef82d5903a23e ;; \
+      arm64) checksum=23871b1702bfd550fb5f901778fd4290ecf2ee034a45a889fbe96d89b188086d ;; \
+    esac; \
+    cd /tmp; \
+    archive="just-${JUST_VERSION}-${MUSL_ARCH}.tar.gz"; \
+    curl -fsSL --retry 5 --retry-all-errors --retry-delay 2 --remove-on-error \
+      -o "$archive" "https://github.com/casey/just/releases/download/${JUST_VERSION}/${archive}"; \
+    printf '%s  %s\n' "$checksum" "$archive" | sha256sum --check; \
+    tar -xz --no-same-owner -C /usr/local/bin -f "$archive" just; \
+    rm "$archive"; \
+    just --version
 
 # DuckDB (SHA256 digests published with the v2.0.0 release assets)
 ARG DUCKDB_VERSION=2.0.0
