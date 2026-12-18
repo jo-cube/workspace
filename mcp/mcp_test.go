@@ -36,6 +36,11 @@ func TestMain(m *testing.M) {
 		fmt.Println(jail(false, "/etc/workspace/config.env", os.Args[2:]))
 		os.Exit(1)
 	}
+	if len(os.Args) > 1 && os.Args[1] == "keyctl" {
+		_, err := unix.KeyctlInt(unix.KEYCTL_GET_KEYRING_ID, unix.KEY_SPEC_SESSION_KEYRING, 0, 0, 0)
+		fmt.Print(err)
+		os.Exit(0)
+	}
 	if len(os.Args) > 1 && os.Args[1] == "empty" {
 		emptyFile(os.Args[2], os.Args[3])
 		os.Exit(0)
@@ -341,6 +346,74 @@ func TestOldLandlock(t *testing.T) {
 	var exit *exec.ExitError
 	if !errors.As(err, &exit) || exit.Sys().(syscall.WaitStatus).Signal() != unix.SIGSYS {
 		t.Errorf("a 32-bit program: %v", err)
+	}
+}
+
+// runFilter does what the kernel does with a filter and one system call.
+func runFilter(t *testing.T, filter []unix.SockFilter, processor, call uint32) uint32 {
+	t.Helper()
+	var value uint32
+	for i := 0; i < len(filter); i++ {
+		jump := func(yes bool) {
+			if yes {
+				i += int(filter[i].Jt)
+			} else {
+				i += int(filter[i].Jf)
+			}
+		}
+		switch step := filter[i]; step.Code {
+		case load:
+			value = map[uint32]uint32{number: call, arch: processor}[step.K]
+		case and:
+			value &= step.K
+		case equal:
+			jump(value == step.K)
+		case above:
+			jump(value > step.K)
+		case end:
+			return step.K
+		default:
+			t.Fatalf("unknown instruction %+v", step)
+		}
+	}
+	t.Fatal("the filter has no end")
+	return 0
+}
+
+// keyctl is refused on every kernel and for every kind of program. On a new kernel, all else stays allowed.
+func TestKeyctlIsRefused(t *testing.T) {
+	const i386, arm = unix.AUDIT_ARCH_I386, unix.AUDIT_ARCH_ARM
+	other := map[uint32]uint32{unix.AUDIT_ARCH_X86_64: i386, unix.AUDIT_ARCH_AARCH64: arm}[nativeArch]
+	refused := uint32(fail | uint32(unix.EPERM))
+	for _, test := range []struct{ processor, call, want uint32 }{
+		{nativeArch, unix.SYS_KEYCTL, refused},
+		{nativeArch, unix.SYS_KEYCTL | 1<<30, refused},
+		{other, keyctl32, refused},
+		{nativeArch, keyctl32, unix.SECCOMP_RET_ALLOW},
+		{other, unix.SYS_KEYCTL, unix.SECCOMP_RET_ALLOW},
+		{nativeArch, unix.SYS_OPENAT2, unix.SECCOMP_RET_ALLOW},
+		{nativeArch, unix.SYS_TRUNCATE, unix.SECCOMP_RET_ALLOW},
+	} {
+		if got := runFilter(t, keyctlFilter(), test.processor, test.call); got != test.want {
+			t.Errorf("system call %d of processor %#x: got %#x, want %#x", test.call, test.processor, got, test.want)
+		}
+	}
+
+	if _, err := os.Stat(agentFolder); err != nil {
+		t.Skip(err)
+	}
+	self, err := os.ReadFile("/proc/self/exe")
+	if err != nil {
+		t.Fatal(err)
+	}
+	program := filepath.Join(agentFolder, "keyctl.test")
+	defer os.Remove(program)
+	if err := os.WriteFile(program, self, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	out, err := exec.Command("/proc/self/exe", "jail", "job", "/etc/workspace/config.env", program, "keyctl").CombinedOutput()
+	if err != nil || string(out) != unix.EPERM.Error() {
+		t.Errorf("got %q, %v", out, err)
 	}
 }
 

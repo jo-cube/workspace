@@ -110,10 +110,8 @@ func landlock(server bool, configFile string) error {
 	if _, _, errno := unix.Syscall(unix.SYS_LANDLOCK_RESTRICT_SELF, ruleset, 0, 0); errno != 0 {
 		return fmt.Errorf("cannot apply the Landlock rules: %w", errno)
 	}
-	if version < 3 {
-		if err := closeLandlockGaps(); err != nil {
-			return fmt.Errorf("cannot refuse the system calls that Landlock does not cover on this kernel: %w", err)
-		}
+	if err := closeGaps(version); err != nil {
+		return fmt.Errorf("cannot refuse the system calls that Landlock does not cover on this kernel: %w", err)
 	}
 	return nil
 }
