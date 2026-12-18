@@ -1,0 +1,257 @@
+package main
+
+import (
+	"context"
+	"crypto/sha256"
+	"fmt"
+	"log"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+)
+
+const testToken = "0123456789abcdefghijklmnopqrstuvwxyz"
+
+// The server starts itself again for every job; in a test, that is the test binary.
+func TestMain(m *testing.M) {
+	if len(os.Args) > 1 && (os.Args[1] == "jail" || os.Args[1] == "supervise") {
+		main()
+		os.Exit(0)
+	}
+	os.Exit(m.Run())
+}
+
+func testServer(t *testing.T, js *jobs) *httptest.Server {
+	hash := sha256.Sum256([]byte(testToken))
+	server := httptest.NewServer(guard(hash[:], mcpHandler(js)))
+	t.Cleanup(server.Close)
+	return server
+}
+
+func TestGuard(t *testing.T) {
+	server := testServer(t, &jobs{})
+	ask := func(header ...string) int {
+		request, _ := http.NewRequest("POST", server.URL, strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`))
+		request.Header.Set("Content-Type", "application/json")
+		request.Header.Set("Accept", "application/json, text/event-stream")
+		for i := 0; i < len(header); i += 2 {
+			request.Header.Set(header[i], header[i+1])
+		}
+		response, err := http.DefaultClient.Do(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		response.Body.Close()
+		return response.StatusCode
+	}
+	right := []string{"Authorization", "Bearer " + testToken}
+	for name, test := range map[string]struct {
+		header []string
+		status int
+	}{
+		"right token":    {right, 200},
+		"no token":       {nil, 401},
+		"wrong token":    {[]string{"Authorization", "Bearer " + testToken + "x"}, 401},
+		"other scheme":   {[]string{"Authorization", "Basic " + testToken}, 401},
+		"foreign origin": {append(right, "Origin", "https://evil.example"), 403},
+		"opaque origin":  {append(right, "Origin", "null"), 403},
+		"own origin":     {append(right, "Origin", server.URL), 200},
+	} {
+		if got := ask(test.header...); got != test.status {
+			t.Errorf("%s: got %d, want %d", name, got, test.status)
+		}
+	}
+	for range 20 {
+		ask()
+	}
+	if got := ask(); got != 429 {
+		t.Errorf("many failed logins: got %d, want 429", got)
+	}
+	if got := ask(right...); got != 200 {
+		t.Errorf("right token during an attack: got %d, want 200", got)
+	}
+}
+
+func TestBucketRefills(t *testing.T) {
+	b := &bucket{tokens: 1, max: 1, every: time.Second}
+	start := time.Now()
+	for i, want := range []bool{true, false, false} {
+		if got, _ := b.take(start); got != want {
+			t.Fatalf("try %d: got %t", i, got)
+		}
+	}
+	if allowed, missed := b.take(start.Add(time.Second)); !allowed || missed != 2 {
+		t.Fatalf("after a second: allowed=%t missed=%d", allowed, missed)
+	}
+}
+
+func TestEtcPathsLeavesOutTheConfiguration(t *testing.T) {
+	dir := t.TempDir()
+	for _, path := range []string{"enterprise/app", "ssl"} {
+		if err := os.MkdirAll(filepath.Join(dir, path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	os.WriteFile(filepath.Join(dir, "app.env"), nil, 0o600)
+	os.WriteFile(filepath.Join(dir, "passwd"), nil, 0o644)
+	for config, want := range map[string][]string{
+		"app.env":                   {"enterprise", "passwd", "ssl"},
+		"enterprise/app/config.env": {"app.env", "passwd", "ssl"},
+	} {
+		var got []string
+		paths, err := etcPaths(dir, filepath.Join(dir, config))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, path := range paths {
+			got = append(got, filepath.Base(path))
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: got %v, want %v", config, got, want)
+		}
+	}
+}
+
+func TestWriteFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "new", "file")
+	text := func(s string) *string { return &s }
+	for _, step := range []struct {
+		in      writeInput
+		content string
+		fails   bool
+	}{
+		{writeInput{Content: text("one two two")}, "one two two", false},
+		{writeInput{OldText: "one", NewText: "1"}, "1 two two", false},
+		{writeInput{OldText: "two", NewText: "2"}, "1 two two", true},
+		{writeInput{OldText: "three", NewText: "3"}, "1 two two", true},
+		{writeInput{}, "1 two two", true},
+		{writeInput{Content: text(""), OldText: "1"}, "1 two two", true},
+		{writeInput{Content: text("")}, "", false},
+	} {
+		_, err := writeFile(path, step.in)
+		got, _ := os.ReadFile(path)
+		if (err != nil) != step.fails || string(got) != step.content {
+			t.Errorf("%+v: got %q, error %v", step.in, got, err)
+		}
+	}
+}
+
+func TestRecordHidesTheToken(t *testing.T) {
+	var out strings.Builder
+	defer captureLog(&out)()
+	req := &mcp.CallToolRequest{Extra: &mcp.RequestExtra{Header: http.Header{"Authorization": {"Bearer " + testToken}}}}
+	record(req, "run %q", "echo "+testToken+"\nmcp: forged line")
+	if strings.Contains(out.String(), testToken) || strings.Count(out.String(), "\n") != 1 {
+		t.Errorf("got %q", out.String())
+	}
+}
+
+func captureLog(to *strings.Builder) (restore func()) {
+	log.SetOutput(to)
+	return func() { log.SetOutput(os.Stderr) }
+}
+
+// Jobs need the directories of the image and a kernel with Landlock.
+func TestJobs(t *testing.T) {
+	for _, dir := range []string{agentFolder, tmpDir, jobDir} {
+		if _, err := os.Stat(dir); err != nil {
+			t.Skip(err)
+		}
+	}
+	small := limits{log: 1 << 20, running: 3, kept: 2, keptLog: 1 << 30, grace: 200 * time.Millisecond}
+	js, err := newJobs("/etc/workspace/config.env", t.TempDir(), small)
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := func(command, input string, limit time.Duration) *job {
+		t.Helper()
+		j, err := js.start(command, agentFolder, input, limit)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return j
+	}
+	expect := func(j *job, within time.Duration, state, output string) {
+		t.Helper()
+		if !j.wait(context.Background(), j.done, within) {
+			t.Fatalf("%q still runs: %s", j.command, j.state())
+		}
+		text, _, _ := j.read(0, 1000)
+		if !strings.Contains(j.state(), state) || !strings.Contains(text, output) {
+			t.Errorf("%q: %s\n%s", j.command, j.state(), text)
+		}
+		if left := descendants(processes(), os.Getpid(), nil); len(left) != 0 {
+			t.Errorf("%q left processes: %v", j.command, left)
+		}
+	}
+
+	expect(start("cat; echo err >&2; exit 3", "some input", time.Minute), 5*time.Second, "exit code 3", "some inputerr")
+	expect(start("kill -9 $$", "", time.Minute), 5*time.Second, "ended by signal 9 (SIGKILL)", "")
+
+	detached := start("setsid sh -c 'sleep 60 & sleep 60' & disown; echo started", "", time.Minute)
+	if !detached.wait(context.Background(), detached.exited, 5*time.Second) || detached.wait(context.Background(), detached.done, 300*time.Millisecond) {
+		t.Errorf("a detached process must keep the job: %s", detached.state())
+	}
+	js.stop(detached, "by request")
+	expect(detached, time.Second, "stopped: by request", "started")
+
+	expect(start("trap '' TERM; while :; do setsid sleep 60 & sleep 0.01; done", "", time.Second), 15*time.Second, "time limit of 1s", "")
+	expect(start("yes", "", time.Minute), 15*time.Second, "more than 1 MB of output", "y\ny\n")
+	// A job runs as the same user as its supervisor, so it can kill or freeze it.
+	expect(start("setsid sleep 60 & kill -9 $PPID; sleep 60", "", time.Minute), 15*time.Second, "ended without an exit code", "")
+	expect(start("setsid sleep 60 & kill -STOP $PPID; sleep 60", "", time.Second), 20*time.Second, "time limit of 1s", "")
+
+	if got := len(js.all()); got > small.kept+1 {
+		t.Errorf("%d jobs remembered", got)
+	}
+	for range small.running {
+		defer js.stop(start("sleep 60", "", time.Minute), "end of test")
+	}
+	if _, err := js.start("true", agentFolder, "", time.Minute); err == nil {
+		t.Error("more jobs than allowed")
+	}
+}
+
+type withToken struct{}
+
+func (withToken) RoundTrip(r *http.Request) (*http.Response, error) {
+	r = r.Clone(r.Context())
+	r.Header.Set("Authorization", "Bearer "+testToken)
+	return http.DefaultTransport.RoundTrip(r)
+}
+
+// Clients of the current protocol revision and of those with the initialize handshake must both work.
+func TestProtocolRevisions(t *testing.T) {
+	server := testServer(t, &jobs{})
+	for _, version := range []string{"2025-06-18", "2025-11-25", "2026-07-28"} {
+		client := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil)
+		session, err := client.Connect(context.Background(), &mcp.StreamableClientTransport{
+			Endpoint: server.URL, HTTPClient: &http.Client{Transport: withToken{}},
+		}, &mcp.ClientSessionOptions{ProtocolVersion: version})
+		if err != nil {
+			t.Fatalf("%s: %v", version, err)
+		}
+		tools, err := session.ListTools(context.Background(), nil)
+		if err != nil {
+			t.Fatalf("%s: %v", version, err)
+		}
+		var names []string
+		for _, tool := range tools.Tools {
+			names = append(names, tool.Name)
+		}
+		if got := fmt.Sprint(names); got != "[output run stop write]" {
+			t.Errorf("%s: tools %s", version, got)
+		}
+		if got := session.InitializeResult(); got.ProtocolVersion != version || !strings.Contains(got.Instructions, agentFolder) {
+			t.Errorf("%s: negotiated %s", version, got.ProtocolVersion)
+		}
+		session.Close()
+	}
+}

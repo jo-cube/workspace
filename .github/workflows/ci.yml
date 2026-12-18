@@ -23,9 +23,18 @@ jobs:
           for script in scripts/doctor.sh scripts/smoke-test.sh scripts/test-lifecycle.sh; do
             bash -n "$script"
           done
-          for script in scripts/healthcheck.sh scripts/decide-access.sh scripts/entrypoint.sh config/cont-init.d/* config/s6/*/run; do
+          for script in scripts/healthcheck.sh scripts/decide-access.sh scripts/decide-mcp.sh scripts/entrypoint.sh config/cont-init.d/* config/s6/*/run; do
             sh -n "$script"
           done
+
+      - name: Test the MCP server
+        working-directory: mcp
+        run: |
+          # Running jobs needs the directories of the image.
+          sudo install -d -o "$USER" /workspace/agent /run/workspace-mcp/jobs /run/workspace-mcp/tmp
+          test -z "$(gofmt -l .)"
+          go vet ./...
+          go test ./...
 
       - name: Check just recipes
         uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4
@@ -42,6 +51,7 @@ jobs:
       - name: Check Compose configuration
         run: |
           docker compose config --quiet
+          docker compose -f compose.yaml -f compose.mcp.yaml config --quiet
           docker compose --project-directory templates/enterprise config --quiet
 
       - name: Print bake graph
