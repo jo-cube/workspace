@@ -68,12 +68,23 @@ RUN curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-to
     && "$CARGO_HOME/bin/rustup" component add clippy rustfmt
 
 # Node.js via fnm
+ARG FNM_VERSION=1.39.0
 ARG NODE_VERSION=26.15.0
 ARG NPM_VERSION=12.2.2
-RUN curl -fsSL https://fnm.vercel.app/install | bash -s -- --install-dir /opt/fnm --skip-shell \
-    && /opt/fnm/fnm install ${NODE_VERSION} \
-    && PATH="/opt/fnm/aliases/default/bin:${PATH}" npm install --global --no-audit --no-fund npm@${NPM_VERSION} \
-    && rm -rf /home/dev/.npm
+RUN set -eux; \
+    case "$TARGETARCH" in \
+      amd64) archive=fnm-linux.zip; checksum=7807664f39d39fc518da1c35ba0181e4b3267603c4b1dedeb4b5fc6ae440a224 ;; \
+      arm64) archive=fnm-arm64.zip; checksum=4eaff58b2c5bf30d0934027572dd0b5bbb60d2a1af309230b53662d4b1d45599 ;; \
+    esac; \
+    cd /tmp; \
+    curl -fsSL --retry 5 --retry-all-errors --retry-delay 2 --remove-on-error \
+      -o "$archive" "https://github.com/Schniz/fnm/releases/download/v${FNM_VERSION}/${archive}"; \
+    printf '%s  %s\n' "$checksum" "$archive" | sha256sum --check; \
+    unzip -q "$archive" fnm -d /opt/fnm; \
+    rm "$archive"; \
+    /opt/fnm/fnm install ${NODE_VERSION}; \
+    PATH="/opt/fnm/aliases/default/bin:${PATH}" npm install --global --no-audit --no-fund npm@${NPM_VERSION}; \
+    rm -rf /home/dev/.npm
 
 ENV PATH="/usr/local/go/bin:${SDKMAN_DIR}/candidates/java/current/bin:${SDKMAN_DIR}/candidates/kotlin/current/bin:${SDKMAN_DIR}/candidates/gradle/current/bin:${CARGO_HOME}/bin:${FNM_DIR}/aliases/default/bin:${FNM_DIR}:${PATH}" \
     JAVA_HOME="${SDKMAN_DIR}/candidates/java/current"
