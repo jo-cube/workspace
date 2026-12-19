@@ -2,7 +2,9 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -159,7 +161,7 @@ func newServer(js *jobs, files *transfers) *mcp.Server {
 			size = len(*in.Content)
 		}
 		record(req, "write %q (%d bytes, replace=%t)", path, size, in.OldText != "")
-		text, err := writeFile(path, in)
+		text, err := js.write(path, in)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -307,6 +309,45 @@ func outputReply(j *job, offset *int64) (string, error) {
 		more = fmt.Sprintf("\n[… %d bytes more; call output again …]", size-next)
 	}
 	return fmt.Sprintf("%s\nbytes %d to %d:\n%s%s", state, from, next, text, more), nil
+}
+
+// write runs writeFile in a process of its own, locked in like a job: the server can reach more than the agent,
+// and a path can contain links, which the agent may change at any time.
+func (js *jobs) write(path string, in writeInput) (string, error) {
+	data, err := json.Marshal(in)
+	if err != nil {
+		return "", err
+	}
+	var out, failure strings.Builder
+	cmd := exec.Command("/proc/self/exe", "jail", "job", js.configFile, "/proc/self/exe", "write", path)
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = bytes.NewReader(data), &out, &failure
+	js.mu.Lock()
+	if err = cmd.Start(); err == nil {
+		js.supervisors[cmd.Process.Pid] = true // or the end of a job would take it for an orphan
+	}
+	js.mu.Unlock()
+	if err != nil {
+		return "", err
+	}
+	err = cmd.Wait()
+	js.mu.Lock()
+	delete(js.supervisors, cmd.Process.Pid)
+	js.mu.Unlock()
+	if err != nil {
+		return "", errors.New(cmp.Or(strings.TrimSpace(failure.String()), err.Error()))
+	}
+	return out.String(), nil
+}
+
+// writeInJail is the other side of write.
+func writeInJail(path string) error {
+	var in writeInput
+	if err := json.NewDecoder(os.Stdin).Decode(&in); err != nil {
+		return err
+	}
+	text, err := writeFile(path, in)
+	fmt.Print(text)
+	return err
 }
 
 func writeFile(path string, in writeInput) (string, error) {

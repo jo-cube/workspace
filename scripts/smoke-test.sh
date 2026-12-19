@@ -306,7 +306,7 @@ mcp_run() {
 }
 
 test_mcp() {
-  local img="$1" token=smoke-mcp-token-0123456789abcdef cid out scenario
+  local img="$1" token=smoke-mcp-token-0123456789abcdef cid out scenario path
   header "Testing: MCP"
   cid="$(docker create --label "$SMOKE_LABEL" -e CONTAINER_VARIABLE=visible "$img")"
   # Every file mode is wide open, so that only the jail protects the owner's files.
@@ -416,6 +416,29 @@ $(docker exec "$cid" sh -c '! pgrep -f "^sleep 4242" || echo LEFT')"
   out="$(docker logs "$cid" 2>&1)"
   if grep -q 'mcp: run .*id -un' <<< "$out" && grep -q 'mcp: download .*: sent 5000000 bytes' <<< "$out" &&
     ! grep -q -e "$token" -e 'file-[A-Z0-9]\{26\}' <<< "$out"; then
+  # The server can write to its records of jobs, the agent cannot.
+  out="$(mcp_run "$cid" "$token" 'echo record; ln -s file own-link')"
+  scenario="$(sed -n '1s/^job \([^:]*\):.*/\1/p' <<< "$out")"
+  mcp_run "$cid" "$token" "ln -s /run/workspace-mcp/jobs/$scenario record" >/dev/null
+  out="$(for path in "/run/workspace-mcp/jobs/$scenario" "jobs/$scenario" record; do
+    mcp_call "$cid" "$token" write --arg path "$path" --arg old_text record --arg new_text forged
+    mcp_call "$cid" "$token" write --arg path "$path" --arg content forged
+  done)"
+  if [ "$(grep -c 'permission denied' <<< "$out")" = 6 ] &&
+    [ "$(docker exec "$cid" cat "/run/workspace-mcp/jobs/$scenario")" = record ]; then
+    pass "write reaches no more than the agent's commands"
+  else
+    fail "write reaches no more than the agent's commands" "$out"
+  fi
+  out="$(mcp_call "$cid" "$token" write --arg path own-link --arg content linked
+    mcp_call "$cid" "$token" write --arg path /run/workspace-mcp/tmp/new/file --arg content temporary
+    mcp_run "$cid" "$token" 'cat file "$TMPDIR/new/file"')"
+  if grep -q linkedtemporary <<< "$out"; then
+    pass "write follows the agent's own links and reaches its temporary folder"
+  else
+    fail "write follows the agent's own links and reaches its temporary folder" "$out"
+  fi
+
     pass "the log has commands and transfers, but neither the token nor a key"
   else
     fail "the log has commands and transfers, but neither the token nor a key"

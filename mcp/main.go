@@ -9,6 +9,7 @@
 //	check CONFIG_FILE                       prove, from inside the jail, that it holds
 //	serve CONFIG_FILE                       answer MCP on the socket in file descriptor 0
 //	supervise CONFIG_FILE COMMAND           run one job and wait for everything it started
+//	write PATH                              change one file as the tool write was asked to on standard input
 package main
 
 import (
@@ -37,6 +38,8 @@ func main() {
 		err = serve(args[1])
 	case len(args) == 3 && args[0] == "supervise":
 		err = supervise(args[1], args[2])
+	case len(args) == 2 && args[0] == "write":
+		err = writeInJail(args[1])
 	default:
 		err = fmt.Errorf("unknown arguments")
 	}

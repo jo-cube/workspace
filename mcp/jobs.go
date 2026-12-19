@@ -35,7 +35,7 @@ type jobs struct {
 	prefix      string // differs after a restart, so that an old id never names a new job
 	next        int
 	list        []*job       // oldest first
-	supervisors map[int]bool // direct children of the server that are not orphans
+	supervisors map[int]bool // direct children of the server that are not orphans, also those of write
 }
 
 type job struct {
