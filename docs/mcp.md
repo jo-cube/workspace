@@ -13,7 +13,7 @@ it is. MCP is off unless you set a token.
    from inside the container and work as you, and can try out short ones there.
    `HASHED_PASSWORD` is accepted as it is, so choose a long password yourself.
 2. Set `MCP_TOKEN` to at least 32 random characters, for example from
-   `openssl rand -hex 32`. Like the other credentials, it can be in the
+   `openssl rand -hex 32`: letters, digits, and `. _ ~ + / = -`. Like the other credentials, it can be in the
    environment or in [`config.env`](local-development.md#authentication).
 3. On macOS, give the agent's folder [a volume](#macos).
 4. Restart the container.

@@ -29,7 +29,8 @@ if [ "${ENABLE_CODE:-}" = true ] && [ -z "$HASHED_PASSWORD" ] && guessable "$PAS
   off "the login for the browser applications (PASSWORD or JUPYTER_TOKEN) is shorter than 20 characters, so the agent could guess it; 'openssl rand -hex 16' makes a good one"
 fi
 [ "${#MCP_TOKEN}" -ge 32 ] || off "MCP_TOKEN is shorter than 32 characters; 'openssl rand -hex 32' makes a good one"
-case "$MCP_TOKEN" in *[!!-~]*) off "MCP_TOKEN may contain only printable ASCII characters without spaces" ;; esac
+# What a bearer token may contain. The server relies on it to find the token in what it logs.
+case "$MCP_TOKEN" in *[!A-Za-z0-9._~+/=-]*) off "MCP_TOKEN may contain only letters, digits, and the characters . _ ~ + / = -" ;; esac
 [ "$MCP_TOKEN" != "$PASSWORD" ] && [ "$MCP_TOKEN" != "$JUPYTER_TOKEN" ] ||
   off "MCP_TOKEN must differ from the other credentials"
 

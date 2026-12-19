@@ -326,7 +326,7 @@ request_as_owner() {
 }
 
 test_mcp() {
-  local img="$1" token=smoke-mcp-token-0123456789abcdef cid out scenario path
+  local img="$1" token=smoke-mcp-token+0123456789/abcdef= cid out scenario path
   header "Testing: MCP"
   cid="$(docker create --label "$SMOKE_LABEL" -e CONTAINER_VARIABLE=visible "$img")"
   # Every file mode is wide open, so that only the jail protects the owner's files.
@@ -543,11 +543,12 @@ $(docker exec "$cid" sh -c '! pgrep -f "^sleep 4242" || echo LEFT')"
   fi
   docker rm -f "$cid" >/dev/null
 
-  for scenario in login token password; do
+  for scenario in login token password characters; do
     case "$scenario" in
       login) set -- -e "MCP_TOKEN=$token" -e WORKSPACE_ALLOW_NO_AUTH=true ;;
       token) set -- -e MCP_TOKEN=short -e PASSWORD=mcp-password-0123456789 ;;
       password) set -- -e "MCP_TOKEN=$token" -e PASSWORD=only-19-characters- ;;
+      characters) set -- -e "MCP_TOKEN=$token\"" -e PASSWORD=mcp-password-0123456789 ;;
     esac
     cid="$(docker run -d --label "$SMOKE_LABEL" "$@" "$img")"
     wait_for_url "$cid" http://127.0.0.1:8080/health || true
