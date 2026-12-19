@@ -385,6 +385,14 @@ fails(errno.EACCES, os.rename, "b/file", sys.argv[1] + ".new")
 fails(errno.EXDEV, os.link, "b/file", "a/file")
 assert libc.renameat2(-100, b"a/tree", -100, b"b/file", 1) == -1 and ctypes.get_errno() == errno.EEXIST
 os.rename("a/tree", "b/tree/")
+os.makedirs("fixed/tree"); open("fixed/file", "w").write("theirs"); os.chmod("fixed", 0o555)
+for folder in "fixed", sys.argv[2]:  # nothing may be removed there: by its mode, and as a folder open for reading
+    for name in "file", "tree":
+        fails(errno.EACCES, os.rename, folder + "/" + name, "b/" + name)
+        fails(errno.EACCES, os.rename, folder + "/" + name, "a/" + name)
+    assert sorted(os.listdir(folder)) == ["file", "tree"]
+os.chmod("fixed", 0o755)
+assert open("b/file").read() == "data" and os.listdir("a") == [] and sorted(os.listdir("b")) == ["file", "full", "tree"]
 assert open("b/tree/sub/file").read() == "deep" and os.readlink("b/tree/link") == "nowhere"
 assert os.stat("b/tree/sub").st_mode & 0o777 == 0o555
 assert os.listdir("a") == [] and sorted(os.listdir("b")) == ["file", "full", "tree"]
@@ -418,13 +426,20 @@ func TestCompatLibrary(t *testing.T) {
 	if err := os.WriteFile(outside, []byte("data"), 0o666); err != nil {
 		t.Fatal(err)
 	}
+	readOnly := t.TempDir()
+	if err := os.Mkdir(filepath.Join(readOnly, "tree"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(readOnly, "file"), []byte("theirs"), 0o666); err != nil {
+		t.Fatal(err)
+	}
 	build := exec.Command("gcc", "-shared", "-fPIC", "-Wall", "-Wextra", "-Werror", "-o", library, "compat/compat.c")
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
-	run := exec.Command("/proc/self/exe", "old-jail", "python3", "-c", compatScript, outside)
+	run := exec.Command("/proc/self/exe", "old-jail", "python3", "-c", compatScript, outside, readOnly)
 	run.Dir = dir
-	run.Env = append(os.Environ(), "COMPAT_LIBRARY="+library)
+	run.Env = append(os.Environ(), "COMPAT_LIBRARY="+library, readVariable+"="+readOnly)
 	if out, err := run.CombinedOutput(); err != nil {
 		t.Errorf("%v\n%s", err, out)
 	}

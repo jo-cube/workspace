@@ -72,6 +72,8 @@ static int copy(int from_dir, const char *from, int to_dir, const char *to) {
     errno = EXDEV;
     return -1;
   }
+  // Someone else's directory that this user cannot empty afterwards.
+  if (S_ISDIR(info.st_mode) && info.st_uid != geteuid() && faccessat(from_dir, from, W_OK, AT_EACCESS) != 0) return -1;
   int result = -1, out = -1;
   int in = openat(from_dir, from, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
   if (in < 0) return -1;
@@ -122,6 +124,7 @@ static int move(int from_dir, const char *from, int to_dir, const char *to, unsi
   if (flags & ~(unsigned)RENAME_NOREPLACE || length + 24 > sizeof target) goto refused;
   snprintf(folder, sizeof folder, "%.*s", parent ? (int)parent : 1, parent ? to : ".");
   snprintf(target, sizeof target, "%.*s", (int)length, to);
+  snprintf(temporary, sizeof temporary, "%.*s.move-%d", (int)parent, to, (int)syscall(SYS_gettid));
   if (fstatat(from_dir, from, &source, AT_SYMLINK_NOFOLLOW) != 0 || fstatat(to_dir, folder, &destination, 0) != 0 ||
       source.st_dev != destination.st_dev)
     goto refused; // another file system after all
@@ -130,20 +133,30 @@ static int move(int from_dir, const char *from, int to_dir, const char *to, unsi
     return -1;
   }
 
-  // The last step is a real rename, so the new name appears at once and complete.
-  snprintf(temporary, sizeof temporary, "%.*s.move-%d", (int)parent, to, (int)syscall(SYS_gettid));
+  char source_name[PATH_MAX], taken[PATH_MAX];
+  length = strlen(from);
+  while (length > 1 && from[length - 1] == '/') length--;
+  parent = length;
+  while (parent > 0 && from[parent - 1] != '/') parent--;
+  if (length + 24 > sizeof source_name) goto refused;
+  snprintf(source_name, sizeof source_name, "%.*s", (int)length, from);
+  snprintf(taken, sizeof taken, "%.*s.moved-%d", (int)parent, from, (int)syscall(SYS_gettid));
+
+  // The last step is a real rename, so the new name appears at once and complete. Before it, another rename
+  // shows whether the source may be removed at all: if not, nothing must change.
   if (copy(from_dir, from, to_dir, temporary) != 0 ||
-      syscall(SYS_renameat2, to_dir, temporary, to_dir, target, flags) != 0) {
+      syscall(SYS_renameat2, from_dir, source_name, from_dir, taken, 0) != 0) {
     discard(to_dir, temporary);
     return -1;
   }
-  char source_name[PATH_MAX];
-  length = strlen(from);
-  while (length > 1 && from[length - 1] == '/') length--;
-  if (length < sizeof source_name) {
-    snprintf(source_name, sizeof source_name, "%.*s", (int)length, from);
-    discard(from_dir, source_name);
+  if (syscall(SYS_renameat2, to_dir, temporary, to_dir, target, flags) != 0) {
+    int saved = errno;
+    syscall(SYS_renameat2, from_dir, taken, from_dir, source_name, 0);
+    errno = saved;
+    discard(to_dir, temporary);
+    return -1;
   }
+  discard(from_dir, taken);
   return 0;
 refused:
   errno = EXDEV;
