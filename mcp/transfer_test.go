@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -221,11 +222,6 @@ func TestTransferLimits(t *testing.T) {
 	if _, _, err := test.offerDownload(path); err == nil {
 		t.Error("more keys than allowed")
 	}
-	for _, offered := range test.open {
-		test.expire(offered)
-	}
-	test.expect("an expired key", 401, "GET", key, "")
-	key = test.offerFile(path)
 	test.transfers.open = newTransfers(nil, test.closed, defaultTransferLimits).open
 	test.expect("a key from before a restart", 401, "GET", key, "")
 
@@ -234,6 +230,37 @@ func TestTransferLimits(t *testing.T) {
 	os.Symlink(filepath.Join(test.own, ".upload-x"), filepath.Join(test.closed, "upload-x"))
 	newTransfers(nil, test.closed, defaultTransferLimits)
 	test.files("file")
+}
+
+func TestKeyExpires(t *testing.T) {
+	own, records := t.TempDir(), t.TempDir()
+	path := filepath.Join(own, "file")
+	if err := os.WriteFile(path, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	synctest.Test(t, func(t *testing.T) { // the clock there jumps ahead
+		ts := newTransfers([]folder{{own, true}}, records, defaultTransferLimits)
+		key, _, err := ts.offerDownload(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(keyTime - time.Second)
+		transfer, _, message := ts.begin(key, "GET")
+		if transfer == nil {
+			t.Fatal(message)
+		}
+		time.Sleep(2 * keyTime) // a transfer may take longer, and one that broke off can be tried again
+		ts.end(transfer, false)
+		time.Sleep(keyTime - time.Second)
+		if transfer, _, message = ts.begin(key, "GET"); transfer == nil {
+			t.Fatal(message)
+		}
+		ts.end(transfer, false)
+		time.Sleep(keyTime + time.Second)
+		if transfer, _, _ = ts.begin(key, "GET"); transfer != nil || len(ts.open) != 0 {
+			t.Error("the key still works")
+		}
+	})
 }
 
 // The commands may have nothing from the workspace in them that a shell could understand.
