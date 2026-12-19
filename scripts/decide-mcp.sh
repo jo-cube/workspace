@@ -21,6 +21,13 @@ off() {
 # Without a login, agent could open a shell as dev through the editor or JupyterLab, and from there become root.
 [ "$WORKSPACE_ACCESS" = login ] ||
   off "it needs a login for the browser applications; set PASSWORD, HASHED_PASSWORD, or JUPYTER_TOKEN"
+# agent can try passwords as fast as the machine allows: JupyterLab does not limit that, and neither does code-server
+# for the session cookie. A hash cannot be judged here, but it is its own cookie, and the login form is limited.
+guessable() { [ "$(printf %s "$1" | LC_ALL=C.UTF-8 wc -m)" -lt 20 ]; }
+if [ "${ENABLE_CODE:-}" = true ] && [ -z "$HASHED_PASSWORD" ] && guessable "$PASSWORD" ||
+  [ "${ENABLE_JUPYTER:-}" = true ] && guessable "$JUPYTER_TOKEN"; then
+  off "the login for the browser applications (PASSWORD or JUPYTER_TOKEN) is shorter than 20 characters, so the agent could guess it; 'openssl rand -hex 16' makes a good one"
+fi
 [ "${#MCP_TOKEN}" -ge 32 ] || off "MCP_TOKEN is shorter than 32 characters; 'openssl rand -hex 32' makes a good one"
 case "$MCP_TOKEN" in *[!!-~]*) off "MCP_TOKEN may contain only printable ASCII characters without spaces" ;; esac
 [ "$MCP_TOKEN" != "$PASSWORD" ] && [ "$MCP_TOKEN" != "$JUPYTER_TOKEN" ] ||

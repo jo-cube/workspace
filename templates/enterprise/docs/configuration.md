@@ -177,7 +177,8 @@ it; this section has what matters when you run it for others.
 
 **Switch it on**
 
-1. Set a login, such as `PASSWORD`. `WORKSPACE_ALLOW_NO_AUTH` is not enough.
+1. Set a login, such as `PASSWORD`, with at least 20 characters (`openssl rand -hex 16`).
+   `WORKSPACE_ALLOW_NO_AUTH` is not enough.
 2. Set `MCP_TOKEN` to the output of `openssl rand -hex 32`, one per workspace. It is a secret
    like the password: put it in `runtime-config/config.env` or your platform's secret store,
    never in the image or in Git.

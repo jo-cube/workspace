@@ -8,8 +8,10 @@ it is. MCP is off unless you set a token.
 
 ## Switch it on and off
 
-1. Set a login for the browser applications, for example `PASSWORD`. Without one,
-   the agent could open your editor from inside the container and work as you.
+1. Set a login for the browser applications. `PASSWORD` and `JUPYTER_TOKEN` need at least
+   20 characters, for example from `openssl rand -hex 16`: the agent could open your editor
+   from inside the container and work as you, and can try out short ones there.
+   `HASHED_PASSWORD` is accepted as it is, so choose a long password yourself.
 2. Set `MCP_TOKEN` to at least 32 random characters, for example from
    `openssl rand -hex 32`. Like the other credentials, it can be in the
    environment or in [`config.env`](local-development.md#authentication).

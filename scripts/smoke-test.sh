@@ -322,7 +322,7 @@ request_as_owner() {
     [ -e /tmp/owner.cookies ] || curl --noproxy "*" -fsS -o /dev/null --max-time 10 -c /tmp/owner.cookies \
       --data-urlencode "password=$2" --data-urlencode base=/code http://127.0.0.1:8080/code/login
     curl --noproxy "*" -sS --max-time 10 --path-as-is -i -b /tmp/owner.cookies "http://127.0.0.1:8080$1" | tr -d "\r"
-  ' sh "$2" mcp-password 2>&1
+  ' sh "$2" mcp-password-0123456789 2>&1
 }
 
 test_mcp() {
@@ -330,7 +330,7 @@ test_mcp() {
   header "Testing: MCP"
   cid="$(docker create --label "$SMOKE_LABEL" -e CONTAINER_VARIABLE=visible "$img")"
   # Every file mode is wide open, so that only the jail protects the owner's files.
-  printf '%s\n' "PASSWORD='mcp-password'" "MCP_TOKEN='$token'" > "$SMOKE_DIR/config.env"
+  printf '%s\n' "PASSWORD='mcp-password-0123456789'" "MCP_TOKEN='$token'" > "$SMOKE_DIR/config.env"
   mkdir "$SMOKE_DIR/mcp-config" && mv "$SMOKE_DIR/config.env" "$SMOKE_DIR/mcp-config/"
   chmod 0755 "$SMOKE_DIR/mcp-config" && chmod 0644 "$SMOKE_DIR/mcp-config/config.env"
   printf '%s\n' "MCP_READ_PATHS='/shared:/home/dev:/link'" "MCP_WRITE_PATHS='/fast'" "WORKSPACE_ALLOW_PORT_SCRIPTS='TRUE'" >> "$SMOKE_DIR/mcp-config/config.env"
@@ -366,7 +366,7 @@ $(docker logs "$cid" 2>&1)"
 
   set -- -X POST http://127.0.0.1:8080/mcp
   expect_status "MCP refuses a request without a token" 401 "$cid" "$@"
-  expect_status "MCP refuses the workspace password" 401 "$cid" -H 'Authorization: Bearer mcp-password' "$@"
+  expect_status "MCP refuses the workspace password" 401 "$cid" -H 'Authorization: Bearer mcp-password-0123456789' "$@"
   expect_status "MCP refuses a foreign Origin" 403 "$cid" -H "Authorization: Bearer $token" -H 'Origin: https://other.example.com' "$@"
 
   out="$(mcp_run "$cid" "$token" '
@@ -543,10 +543,11 @@ $(docker exec "$cid" sh -c '! pgrep -f "^sleep 4242" || echo LEFT')"
   fi
   docker rm -f "$cid" >/dev/null
 
-  for scenario in login token; do
+  for scenario in login token password; do
     case "$scenario" in
       login) set -- -e "MCP_TOKEN=$token" -e WORKSPACE_ALLOW_NO_AUTH=true ;;
-      token) set -- -e MCP_TOKEN=short -e PASSWORD=mcp-password ;;
+      token) set -- -e MCP_TOKEN=short -e PASSWORD=mcp-password-0123456789 ;;
+      password) set -- -e "MCP_TOKEN=$token" -e PASSWORD=only-19-characters- ;;
     esac
     cid="$(docker run -d --label "$SMOKE_LABEL" "$@" "$img")"
     wait_for_url "$cid" http://127.0.0.1:8080/health || true
@@ -838,7 +839,7 @@ test_code() {
 test_mcp_toolchains() {
   local img="$1" token=smoke-mcp-token-0123456789abcdef cid out
   header "Testing: MCP toolchains"
-  cid="$(docker run -d --label "$SMOKE_LABEL" -e "MCP_TOKEN=$token" -e PASSWORD=mcp-password "$img")"
+  cid="$(docker run -d --label "$SMOKE_LABEL" -e "MCP_TOKEN=$token" -e PASSWORD=mcp-password-0123456789 "$img")"
   wait_for_url "$cid" http://127.0.0.1:8080/health || true
   out="$(mcp_run "$cid" "$token" '
     set -e
