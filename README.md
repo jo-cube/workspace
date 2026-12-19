@@ -125,7 +125,8 @@ platform secret store.
 - [Local development](docs/local-development.md)
 - [Tool manifest](docs/tools.md)
 - [Architecture](docs/architecture.md)
-- [Agents over MCP](docs/mcp.md): let a local agent work in the workspace as its own user
+- [Agents over MCP](docs/mcp.md): let a local agent work in the workspace as its own user;
+  [connect a client](docs/mcp-clients.md)
 - [Container requirements](docs/container-requirements.md): user, capabilities, Kubernetes
 - [Coder integration](docs/coder.md)
 - [Releasing](docs/releasing.md)

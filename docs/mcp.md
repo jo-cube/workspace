@@ -22,6 +22,8 @@ prints the reason too. The rest of the workspace starts either way.
 A client needs the address `https://<workspace>/mcp` (with `just start`,
 `http://localhost:8080/mcp`) and the header `Authorization: Bearer <token>`.
 Use HTTPS beyond your own machine: the token is sent with every request.
+[Connect a client](mcp-clients.md) has the commands for Claude Code, Codex, Antigravity,
+OpenCode, and Pi.
 
 To switch MCP off, remove `MCP_TOKEN` and restart. If someone else may have the
 token, change it and restart. The token opens only `/mcp`, and no other
