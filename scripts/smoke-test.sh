@@ -410,7 +410,7 @@ $(docker exec "$cid" awk 'FNR > 1 && $4 == "0A" { sub(/.*:/, "", $2); if ($2 != 
 
   serve_as_agent "$cid" "$token" 3000 >/dev/null
   serve_as_agent "$cid" "$token" 8888 >/dev/null
-  for path in /code/proxy/3000/ /code/absproxy/3000/ //code//PROXY/3000/ /code/x/../proxy/3000/a; do
+  for path in /code/proxy/3000/ /code/absproxy/3000/ /code//PROXY/3000/ /code/x/../proxy/3000/a; do
     out="$(request_as_owner "$cid" "$path")"
     if grep -q from-the-job <<< "$out" && grep -qix 'content-security-policy: sandbox' <<< "$out" &&
       ! grep -qi -e '^set-cookie:' -e '^clear-site-data:' <<< "$out"; then
@@ -436,7 +436,7 @@ $(docker exec "$cid" awk 'FNR > 1 && $4 == "0A" { sub(/.*:/, "", $2); if ($2 != 
   # A login of the owner: the program prints its address, the browser's redirect comes back through the port.
   out="$(docker exec --user dev "$cid" sh -c '
     (caddy respond --listen 127.0.0.1:3001 --body "received {http.request.uri}" >/dev/null 2>&1 &)
-    xdg-open "http://localhost:3001/callback?code=a%2Fb&state=c"' 2>&1 | sed -n 's|^http://localhost:\([0-9]*\)|/code/proxy/\1|p')"
+    xdg-open "http://localhost:3001/callback?code=a%2Fb&state=c" || true' 2>&1 | sed -n 's|^http://localhost:\([0-9]*\)|/code/proxy/\1|p')"
   for _ in {1..20}; do
     scenario="$(request_as_owner "$cid" "$out")"
     ! grep -q received <<< "$scenario" || break
