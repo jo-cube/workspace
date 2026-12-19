@@ -3,7 +3,8 @@
 # MCP_TOKEN is set, with the credentials in the environment and the config file as argument.
 #
 # On:  writes the SHA-256 of the token to /run/workspace/mcp, readable by root only.
-#      Also writes the extra folders that the agent may use to mcp-read and mcp-write there.
+#      Also writes the extra folders that the agent may use to mcp-read and mcp-write there, and creates
+#      mcp-port-scripts if WORKSPACE_ALLOW_PORT_SCRIPTS is true.
 # Off: says why in the log and in /run/workspace/notice. The rest of the workspace starts as usual.
 set -eu
 
@@ -58,6 +59,10 @@ note="$(s6-setuidgid agent env -i HOME="$folder/.home" \
 umask 077
 printf %s "$MCP_TOKEN" | sha256sum | cut -d ' ' -f 1 > /run/workspace/mcp
 echo "workspace: MCP is on at /mcp; agents work as the user agent in $folder"
+if [ "$WORKSPACE_ALLOW_PORT_SCRIPTS" = true ]; then
+  : > /run/workspace/mcp-port-scripts
+  echo "workspace: forwarded ports may run scripts (WORKSPACE_ALLOW_PORT_SCRIPTS=true): a page that the agent serves, or puts in the place of a stopped app, can control the editor and become root if you open it"
+fi
 [ -z "$note" ] || printf '%s\n' "$note" >> /run/workspace/mcp-notes
 sed 's/^/workspace: /' /run/workspace/mcp-notes
 sed -n '/^MCP_/s/^/workspace: /p' /run/workspace/mcp-notes >> /run/workspace/notice

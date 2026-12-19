@@ -6,7 +6,9 @@ case "$WORKSPACE_ACCESS" in
 esac
 WORKSPACE_MCP=off
 [ ! -e /run/workspace/mcp ] || WORKSPACE_MCP=on
-export WORKSPACE_ACCESS WORKSPACE_PROXY_BIND WORKSPACE_MCP
+WORKSPACE_PORT_SCRIPTS=off
+[ ! -e /run/workspace/mcp-port-scripts ] || WORKSPACE_PORT_SCRIPTS=on
+export WORKSPACE_ACCESS WORKSPACE_PROXY_BIND WORKSPACE_MCP WORKSPACE_PORT_SCRIPTS
 unset PASSWORD HASHED_PASSWORD JUPYTER_TOKEN MCP_TOKEN
 export HOME=/var/lib/caddy XDG_DATA_HOME=/var/lib/caddy XDG_CONFIG_HOME=/var/lib/caddy
 exec s6-setuidgid caddy caddy run --config /etc/caddy/Caddyfile --adapter caddyfile

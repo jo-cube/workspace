@@ -237,7 +237,12 @@ Both are off by default, because each takes something away. Uncomment them in
   JupyterLab: only root can read the generated token.
 - **No port previews:** `CS_DISABLE_PROXY=1`. code-server shows programs that listen
   on a port under `/code/proxy/<port>/`, on the same origin as the editor and
-  JupyterLab. A script in such a page can therefore use both with your session.
+  JupyterLab. A script in such a page can therefore use both with your session, so while
+  MCP is on, these pages
+  [run no scripts](https://github.com/jo-cube/workspace/blob/main/docs/mcp.md#forwarded-ports)
+  even without this setting. With it, a
+  [login that ends at `localhost`](https://github.com/jo-cube/workspace/blob/main/docs/tools.md#logins-that-open-a-browser)
+  can come back only through `curl`.
 
 ## Environment variables
 
@@ -248,6 +253,7 @@ Both are off by default, because each takes something away. Uncomment them in
 | `NPM_TOKEN` | npm registry auth |
 | `MCP_TOKEN` | Switches on [MCP](#agents-over-mcp) |
 | `MCP_READ_PATHS` / `MCP_WRITE_PATHS` | More folders for the agent, separated by colons |
+| `WORKSPACE_ALLOW_PORT_SCRIPTS` | `true` lets pages on forwarded ports run scripts while MCP is on, [at a risk](https://github.com/jo-cube/workspace/blob/main/docs/mcp.md#forwarded-ports) |
 | `PIP_INDEX_URL` | Python package index |
 | `VAULT_ADDR` | HashiCorp Vault address |
 | `VAULT_TOKEN` | Vault auth (prefer /secrets/ mount) |

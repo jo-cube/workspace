@@ -22,6 +22,7 @@ services:
       - MCP_READ_PATHS
       - MCP_WRITE_PATHS
       - WORKSPACE_ALLOW_NO_AUTH
+      - WORKSPACE_ALLOW_PORT_SCRIPTS
       # Tells the startup rule how the port above is published.
       - WORKSPACE_BIND_ADDRESS=${WORKSPACE_BIND_ADDRESS:-127.0.0.1}
     hostname: workspace

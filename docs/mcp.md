@@ -144,6 +144,26 @@ editor. Its commands run in a login shell, so variables go into `.profile`, for 
 much as in a folder that you open. It can read the password and use it for everything
 that it allows. Create a separate login for the agent, read-only where possible.
 
+## Forwarded ports
+
+The editor shows a program that listens on a port under `/code/proxy/<port>/` and
+`/code/absproxy/<port>/`, on its own address. That program can be one of the agent, and a
+script in its page could use the editor with your session, and become root. While MCP is on:
+
+- **Pages there run no scripts and send no forms.** This includes your own web apps. Every
+  request still reaches the program, so
+  [logins that end at `localhost`](tools.md#logins-that-open-a-browser) work.
+- **Response headers that act on the whole address are removed:** `Set-Cookie`,
+  `Clear-Site-Data`, `Service-Worker-Allowed`, `Strict-Transport-Security`, `Alt-Svc`, `NEL`,
+  `Report-To`, and `Reporting-Endpoints`. So is `WWW-Authenticate`, which would ask for a
+  password in the editor's name. An app whose login needs one of them does not work there.
+
+To let pages run scripts and send forms, set `WORKSPACE_ALLOW_PORT_SCRIPTS=true`, in the
+environment or in [`config.env`](local-development.md#authentication), and restart the
+container. **A page that the agent serves, or puts in the place of a stopped app, can then
+control the editor and become root if you open it.** The log says when the setting is in
+effect. It does not bring back the removed headers.
+
 ## What it cannot reach
 
 | Not reachable | Because |

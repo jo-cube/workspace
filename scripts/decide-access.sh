@@ -15,6 +15,7 @@ env_mcp_token="${MCP_TOKEN:-}"
 env_mcp_read_paths="${MCP_READ_PATHS:-}"
 env_mcp_write_paths="${MCP_WRITE_PATHS:-}"
 env_allow_no_auth="${WORKSPACE_ALLOW_NO_AUTH:-}"
+env_allow_port_scripts="${WORKSPACE_ALLOW_PORT_SCRIPTS:-}"
 # Only the launcher knows how the port is published, so the config file has no say in this one.
 bind_address="${WORKSPACE_BIND_ADDRESS:-}"
 
@@ -82,6 +83,7 @@ printf '%s' "${notice:+$notice
 rm -f /run/workspace/mcp /run/workspace/mcp-*
 if [ -n "$MCP_TOKEN" ]; then
   MCP_READ_PATHS="${env_mcp_read_paths:-${MCP_READ_PATHS:-}}" MCP_WRITE_PATHS="${env_mcp_write_paths:-${MCP_WRITE_PATHS:-}}" \
+    WORKSPACE_ALLOW_PORT_SCRIPTS="${env_allow_port_scripts:-${WORKSPACE_ALLOW_PORT_SCRIPTS:-}}" \
     MCP_TOKEN="$MCP_TOKEN" /scripts/decide-mcp.sh "$config_file" ||
     echo "workspace: MCP is off: its startup check failed" | tee -a /run/workspace/notice >&2
 fi

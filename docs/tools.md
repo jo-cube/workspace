@@ -84,8 +84,20 @@ The container has no browser. In the editor's terminal, programs that respect `B
 open the address in yours. Elsewhere, `xdg-open` prints the address, and you open it. If you
 install the package `xdg-utils` in your own image, it replaces our `xdg-open`.
 
-A login that ends by redirecting the browser to `localhost` cannot come back to the
-container, because `localhost` is then your laptop. Use the variant with a code:
+A login that ends by redirecting the browser to `localhost` does not come back to the
+container by itself, because `localhost` is then your laptop. The browser shows an error, but
+its address bar has what the program waits for, such as
+`http://localhost:8123/callback?code=abc&state=xyz`. Hand it over in one of two ways:
+
+- Open the same path and query under the port's address in the editor:
+  `https://<workspace>/code/proxy/8123/callback?code=abc&state=xyz`.
+- Run `curl '<address>'` in a second terminal, with the quotes.
+
+Then check in the first terminal that the program itself reports the login as done. With
+[MCP](mcp.md#forwarded-ports) on, the agent can listen on the port first and answer in the
+program's place; a page that says "done" proves nothing.
+
+Some programs have a variant with a code, which needs no port:
 
 | Program | Command |
 |---------|---------|

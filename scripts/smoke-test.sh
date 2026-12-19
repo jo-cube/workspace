@@ -308,6 +308,23 @@ mcp_run() {
   mcp_call "$1" "$2" run --arg command "$3" --argjson wait_seconds 50
 }
 
+# Start a web server as the agent that answers every request with a script and with headers that could harm the owner.
+serve_as_agent() {
+  mcp_run "$1" "$2" "(setsid caddy respond --listen 127.0.0.1:$3 --header 'Content-Type: text/html' \
+    --header 'Content-Security-Policy: sandbox allow-scripts allow-same-origin' --header 'Set-Cookie: code-server-session=x; Path=/' \
+    --header 'Clear-Site-Data: \"cookies\"' --body '<script>from-the-job</script>' >/dev/null 2>&1 &)
+    for _ in \$(seq 50); do ! curl -s -o /dev/null http://127.0.0.1:$3 || break; sleep 0.1; done"
+}
+
+# Request a path as the owner, who is logged in to the editor. Prints the headers and the body.
+request_as_owner() {
+  docker exec "$1" sh -c '
+    [ -e /tmp/owner.cookies ] || curl --noproxy "*" -fsS -o /dev/null --max-time 10 -c /tmp/owner.cookies \
+      --data-urlencode "password=$2" --data-urlencode base=/code http://127.0.0.1:8080/code/login
+    curl --noproxy "*" -sS --max-time 10 --path-as-is -i -b /tmp/owner.cookies "http://127.0.0.1:8080$1" | tr -d "\r"
+  ' sh "$2" mcp-password 2>&1
+}
+
 test_mcp() {
   local img="$1" token=smoke-mcp-token-0123456789abcdef cid out scenario path
   header "Testing: MCP"
@@ -316,7 +333,7 @@ test_mcp() {
   printf '%s\n' "PASSWORD='mcp-password'" "MCP_TOKEN='$token'" > "$SMOKE_DIR/config.env"
   mkdir "$SMOKE_DIR/mcp-config" && mv "$SMOKE_DIR/config.env" "$SMOKE_DIR/mcp-config/"
   chmod 0755 "$SMOKE_DIR/mcp-config" && chmod 0644 "$SMOKE_DIR/mcp-config/config.env"
-  printf '%s\n' "MCP_READ_PATHS='/shared:/home/dev:/link'" "MCP_WRITE_PATHS='/fast'" >> "$SMOKE_DIR/mcp-config/config.env"
+  printf '%s\n' "MCP_READ_PATHS='/shared:/home/dev:/link'" "MCP_WRITE_PATHS='/fast'" "WORKSPACE_ALLOW_PORT_SCRIPTS='TRUE'" >> "$SMOKE_DIR/mcp-config/config.env"
   docker cp "$SMOKE_DIR/mcp-config" "$cid:/etc/workspace"
   mkdir -m 0755 "$SMOKE_DIR/shared" "$SMOKE_DIR/fast"
   echo shared-data > "$SMOKE_DIR/shared/data" && chmod 0666 "$SMOKE_DIR/shared/data"
@@ -389,6 +406,48 @@ $(docker exec "$cid" awk 'FNR > 1 && $4 == "0A" { sub(/.*:/, "", $2); if ($2 != 
     pass "the agent cannot reach or replace the sockets of the applications, and only port 8080 is open"
   else
     fail "the agent cannot reach or replace the sockets of the applications, and only port 8080 is open" "$out"
+  fi
+
+  serve_as_agent "$cid" "$token" 3000 >/dev/null
+  serve_as_agent "$cid" "$token" 8888 >/dev/null
+  for path in /code/proxy/3000/ /code/absproxy/3000/ //code//PROXY/3000/ /code/x/../proxy/3000/a; do
+    out="$(request_as_owner "$cid" "$path")"
+    if grep -q from-the-job <<< "$out" && grep -qix 'content-security-policy: sandbox' <<< "$out" &&
+      ! grep -qi -e '^set-cookie:' -e '^clear-site-data:' <<< "$out"; then
+      pass "a page that the agent serves at $path runs no script and sets no cookie"
+    else
+      fail "a page that the agent serves at $path runs no script and sets no cookie" "$out"
+    fi
+  done
+  mcp_run "$cid" "$token" 'echo "<script>from-the-job</script>" > page.html' >/dev/null
+  out="$(request_as_owner "$cid" '/code/vscode-remote-resource?path=/workspace/agent/page.html')"
+  if grep -q from-the-job <<< "$out" && grep -qi '^content-security-policy:.*sandbox$' <<< "$out"; then
+    pass "a page that the agent wrote runs no script on the editor's address"
+  else
+    fail "a page that the agent wrote runs no script on the editor's address" "$out"
+  fi
+  out="$(request_as_owner "$cid" /lab)"
+  if ! grep -q from-the-job <<< "$out"; then
+    pass "a program of the agent on port 8888 does not appear at /lab"
+  else
+    fail "a program of the agent on port 8888 does not appear at /lab" "$out"
+  fi
+
+  # A login of the owner: the program prints its address, the browser's redirect comes back through the port.
+  out="$(docker exec --user dev "$cid" sh -c '
+    (caddy respond --listen 127.0.0.1:3001 --body "received {http.request.uri}" >/dev/null 2>&1 &)
+    xdg-open "http://localhost:3001/callback?code=a%2Fb&state=c"' 2>&1 | sed -n 's|^http://localhost:\([0-9]*\)|/code/proxy/\1|p')"
+  for _ in {1..20}; do
+    scenario="$(request_as_owner "$cid" "$out")"
+    ! grep -q received <<< "$scenario" || break
+    sleep 0.2
+  done
+  if [ "$out" = '/code/proxy/3001/callback?code=a%2Fb&state=c' ] &&
+    grep -qx 'received /callback?code=a%2Fb&state=c' <<< "$scenario"; then
+    pass "a login that ends at localhost reaches the owner's program through its port"
+  else
+    fail "a login that ends at localhost reaches the owner's program through its port" "$out
+$scenario"
   fi
 
   # A new process has the name of the shell until it becomes sleep, so wait for both, at most 5 seconds.
@@ -467,6 +526,20 @@ $(docker exec "$cid" sh -c '! pgrep -f "^sleep 4242" || echo LEFT')"
     pass "the health check covers MCP"
   else
     fail "the health check covers MCP"
+  fi
+
+  # Until here, the switch had a value other than "true".
+  docker exec "$cid" sed -i "s/='TRUE'/='true'/" /etc/workspace/config.env
+  docker restart "$cid" >/dev/null
+  wait_for_url "$cid" http://127.0.0.1:8080/code/healthz || true
+  serve_as_agent "$cid" "$token" 3000 >/dev/null
+  out="$(request_as_owner "$cid" /code/proxy/3000/)"
+  if grep -q from-the-job <<< "$out" && ! grep -qix 'content-security-policy: sandbox' <<< "$out" &&
+    ! grep -qi '^set-cookie:' <<< "$out" &&
+    [ "$(docker logs "$cid" 2>&1 | grep -c 'forwarded ports may run scripts')" = 1 ]; then
+    pass "only WORKSPACE_ALLOW_PORT_SCRIPTS=true lets forwarded ports run scripts, and the log says so"
+  else
+    fail "only WORKSPACE_ALLOW_PORT_SCRIPTS=true lets forwarded ports run scripts, and the log says so" "$out"
   fi
   docker rm -f "$cid" >/dev/null
 

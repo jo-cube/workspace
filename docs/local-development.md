@@ -101,6 +101,8 @@ its own configuration files.
 `MCP_TOKEN` lets a [local agent](mcp.md) work in the workspace. It is not a login for
 the browser applications. `MCP_READ_PATHS` and `MCP_WRITE_PATHS`
 [open more folders](mcp.md#open-more-folders-to-it) to that agent.
+`WORKSPACE_ALLOW_PORT_SCRIPTS=true` gives up a protection: with it, pages on
+[forwarded ports](mcp.md#forwarded-ports) may run scripts while MCP is on.
 
 ## Persistent data
 
