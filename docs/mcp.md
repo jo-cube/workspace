@@ -160,11 +160,11 @@ script in its page could use the editor with your session, and become root. Whil
   `Report-To`, and `Reporting-Endpoints`. So is `WWW-Authenticate`, which would ask for a
   password in the editor's name. An app whose login needs one of them does not work there.
 
-To let pages run scripts and send forms, set `WORKSPACE_ALLOW_PORT_SCRIPTS=true`, in the
-environment or in [`config.env`](local-development.md#authentication), and restart the
-container. **A page that the agent serves, or puts in the place of a stopped app, can then
-control the editor and become root if you open it.** The log says when the setting is in
-effect. It does not bring back the removed headers.
+To lift both, set `WORKSPACE_ALLOW_PORT_SCRIPTS=true`, in the environment or in
+[`config.env`](local-development.md#authentication), and restart the container. Pages then
+run scripts, send forms, and set cookies as without MCP. **A page that the agent serves, or
+puts in the place of a stopped app, can then control the editor and become root if you open
+it.** The log says when the setting is in effect.
 
 ## What it cannot reach
 

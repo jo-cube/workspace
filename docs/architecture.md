@@ -97,7 +97,8 @@ Downstream images can [add routes](#route).
 
 While MCP is on, Caddy adds `Content-Security-Policy: sandbox` to everything under
 `/code/proxy/` and `/code/absproxy/`, where code-server passes on what other programs answer, and
-removes some response headers; see [forwarded ports](mcp.md#forwarded-ports).
+removes some response headers, unless `WORKSPACE_ALLOW_PORT_SCRIPTS` is `true`; see
+[forwarded ports](mcp.md#forwarded-ports).
 
 Caddy refuses cross-site browser requests (`Sec-Fetch-Site: cross-site`) with
 any method other than `GET` and `HEAD`, on every route.

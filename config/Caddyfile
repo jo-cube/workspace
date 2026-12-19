@@ -54,15 +54,12 @@
 			# Under /code/proxy/<port>/ and /code/absproxy/<port>/, any program in the container answers on the
 			# editor's address, and while MCP is on, that can be one of the agent. "sandbox" makes the browser treat
 			# such a page as a foreign one without scripts and forms; a second policy can only forbid more. The
-			# pattern covers more than code-server forwards, however the path is spelled.
-			@ports expression `"{$WORKSPACE_MCP:off}" == "on" && {http.request.uri.path}.matches("(?i)/(abs)?proxy")`
-			@ports_without_scripts expression `"{$WORKSPACE_MCP:off}" == "on" && "{$WORKSPACE_PORT_SCRIPTS:off}" != "on" && {http.request.uri.path}.matches("(?i)/(abs)?proxy")`
-			header @ports_without_scripts {
-				+Content-Security-Policy sandbox
-				defer
-			}
-			# These act on the whole address or ask for a login in its name.
+			# removed headers act on the whole address or ask for a login in its name. The pattern covers more
+			# than code-server forwards, however the path is spelled. WORKSPACE_ALLOW_PORT_SCRIPTS=true lifts
+			# all of it: a script on the editor's address can do more than these headers.
+			@ports expression `"{$WORKSPACE_MCP:off}" == "on" && "{$WORKSPACE_PORT_SCRIPTS:off}" != "on" && {http.request.uri.path}.matches("(?i)/(abs)?proxy")`
 			header @ports {
+				+Content-Security-Policy sandbox
 				-Set-Cookie
 				-Clear-Site-Data
 				-Service-Worker-Allowed

@@ -556,11 +556,11 @@ $(docker exec "$cid" sh -c '! pgrep -f "^sleep 4242" || echo LEFT')"
   serve_as_agent "$cid" "$token" 3000 >/dev/null
   out="$(request_as_owner "$cid" /code/proxy/3000/)"
   if grep -q from-the-job <<< "$out" && ! grep -qix 'content-security-policy: sandbox' <<< "$out" &&
-    ! grep -qi '^set-cookie:' <<< "$out" &&
+    grep -qi '^set-cookie: code-server-session=x' <<< "$out" && grep -qi '^clear-site-data:' <<< "$out" &&
     [ "$(docker logs "$cid" 2>&1 | grep -c 'forwarded ports may run scripts')" = 1 ]; then
-    pass "only WORKSPACE_ALLOW_PORT_SCRIPTS=true lets forwarded ports run scripts, and the log says so"
+    pass "only WORKSPACE_ALLOW_PORT_SCRIPTS=true lets forwarded ports run scripts and set cookies, and the log says so"
   else
-    fail "only WORKSPACE_ALLOW_PORT_SCRIPTS=true lets forwarded ports run scripts, and the log says so" "$out"
+    fail "only WORKSPACE_ALLOW_PORT_SCRIPTS=true lets forwarded ports run scripts and set cookies, and the log says so" "$out"
   fi
   docker rm -f "$cid" >/dev/null
 

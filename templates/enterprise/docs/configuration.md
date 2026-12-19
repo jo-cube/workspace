@@ -254,7 +254,7 @@ Both are off by default, because each takes something away. Uncomment them in
 | `NPM_TOKEN` | npm registry auth |
 | `MCP_TOKEN` | Switches on [MCP](#agents-over-mcp) |
 | `MCP_READ_PATHS` / `MCP_WRITE_PATHS` | More folders for the agent, separated by colons |
-| `WORKSPACE_ALLOW_PORT_SCRIPTS` | `true` lets pages on forwarded ports run scripts while MCP is on, [at a risk](https://github.com/jo-cube/workspace/blob/main/docs/mcp.md#forwarded-ports) |
+| `WORKSPACE_ALLOW_PORT_SCRIPTS` | `true` lets pages on forwarded ports run scripts and set cookies while MCP is on, [at a risk](https://github.com/jo-cube/workspace/blob/main/docs/mcp.md#forwarded-ports) |
 | `PIP_INDEX_URL` | Python package index |
 | `VAULT_ADDR` | HashiCorp Vault address |
 | `VAULT_TOKEN` | Vault auth (prefer /secrets/ mount) |
