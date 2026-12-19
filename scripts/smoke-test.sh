@@ -288,15 +288,21 @@ test_access() {
   docker rm -f "$localhost" "$open" >/dev/null
 }
 
-# Run a command as an MCP client would, and print the reply.
-mcp_run() {
+# Call a tool as an MCP client would, and print the reply. The last arguments are for jq and give those of the tool.
+mcp_call() {
   docker exec "$1" sh -euc '
-    jq -n --arg command "$2" "{jsonrpc: \"2.0\", id: 1, method: \"tools/call\",
-        params: {name: \"run\", arguments: {command: \$command, wait_seconds: 50}}}" |
-      curl --noproxy "*" -sS --max-time 60 -H "Authorization: Bearer $1" -H "Content-Type: application/json" \
+    token="$1" tool="$2"
+    shift 2
+    jq -n --arg tool "$tool" "$@" "{jsonrpc: \"2.0\", id: 1, method: \"tools/call\",
+        params: {name: \$tool, arguments: (\$ARGS.named | del(.tool))}}" |
+      curl --noproxy "*" -sS --max-time 60 -H "Authorization: Bearer $token" -H "Content-Type: application/json" \
         -H "Accept: application/json, text/event-stream" --data-binary @- http://127.0.0.1:8080/mcp |
       jq -r ".result.content[0].text"
-  ' sh "$2" "$3" 2>&1
+  ' sh "${@:2}" 2>&1
+}
+
+mcp_run() {
+  mcp_call "$1" "$2" run --arg command "$3" --argjson wait_seconds 50
 }
 
 test_mcp() {
@@ -376,22 +382,43 @@ $(docker logs "$cid" 2>&1)"
     done
     pgrep -c -f "^sleep 4242"')"
   out="$out
-$(docker exec "$cid" sh -euc '
-    jq -n --arg job "$2" "{jsonrpc: \"2.0\", id: 1, method: \"tools/call\", params: {name: \"stop\", arguments: {job: \$job}}}" |
-      curl --noproxy "*" -sS --max-time 20 -H "Authorization: Bearer $1" -H "Content-Type: application/json" \
-        -H "Accept: application/json, text/event-stream" --data-binary @- http://127.0.0.1:8080/mcp
-    ! pgrep -f "^sleep 4242" || echo LEFT' sh "$token" "$(sed -n '1s/^job \([^:]*\):.*/\1/p' <<< "$out")" 2>&1)"
+$(mcp_call "$cid" "$token" stop --arg job "$(sed -n '1s/^job \([^:]*\):.*/\1/p' <<< "$out")")
+$(docker exec "$cid" sh -c '! pgrep -f "^sleep 4242" || echo LEFT')"
   if grep -qx 2 <<< "$out" && grep -q 'stopped: by request' <<< "$out" && ! grep -q LEFT <<< "$out"; then
     pass "stopping a job ends detached processes too"
   else
     fail "stopping a job ends detached processes too" "$out"
   fi
 
-  out="$(docker logs "$cid" 2>&1)"
-  if grep -q 'mcp: run .*id -un' <<< "$out" && ! grep -qF "$token" <<< "$out"; then
-    pass "the log has the commands, but not the token"
+  # The commands that the tools return, run by someone who does not know the token.
+  docker exec --user dev "$cid" sh -c 'head -c 5000000 /dev/urandom > /tmp/FILE'
+  for out in upload download; do
+    scenario="$(mcp_call "$cid" "$token" "$out" --arg path "it's a file" | grep '^curl ')" || true
+    docker exec --user dev --workdir /tmp "$cid" sh -c "$scenario" >/dev/null 2>&1 || true
+  done
+  if docker exec "$cid" cmp /tmp/FILE /tmp/it_s_a_file 2>/dev/null &&
+    ! docker exec --user dev --workdir /tmp "$cid" sh -c "$scenario" >/dev/null 2>&1; then
+    pass "a file goes to the workspace and back, each command works once"
   else
-    fail "the log has the commands, but not the token"
+    fail "a file goes to the workspace and back, each command works once"
+  fi
+  expect_status "a transfer without a key is refused" 401 "$cid" http://127.0.0.1:8080/mcp/file
+  mcp_run "$cid" "$token" 'ln -s /run/workspace-mcp/jobs jobs' >/dev/null
+  out="$(mcp_call "$cid" "$token" download --arg path "jobs/$(docker exec "$cid" ls /run/workspace-mcp/jobs | head -n 1)"
+    mcp_call "$cid" "$token" upload --arg path jobs/new
+    mcp_call "$cid" "$token" download --arg path /workspace/project/data)"
+  if [ "$(grep -c -e 'contains a link' -e 'is not a file in' <<< "$out")" = 3 ] && ! grep -q '^curl ' <<< "$out"; then
+    pass "a transfer reaches only the agent's folders"
+  else
+    fail "a transfer reaches only the agent's folders" "$out"
+  fi
+
+  out="$(docker logs "$cid" 2>&1)"
+  if grep -q 'mcp: run .*id -un' <<< "$out" && grep -q 'mcp: download .*: sent 5000000 bytes' <<< "$out" &&
+    ! grep -q -e "$token" -e 'file-[A-Z0-9]\{26\}' <<< "$out"; then
+    pass "the log has commands and transfers, but neither the token nor a key"
+  else
+    fail "the log has commands and transfers, but neither the token nor a key"
   fi
   if docker exec "$cid" /scripts/healthcheck.sh &&
     docker exec "$cid" /command/s6-svc -wD -T 10000 -d /run/service/mcp &&
@@ -416,6 +443,7 @@ $(docker exec "$cid" sh -euc '
       fail "MCP stays off and says why (no proper $scenario)" "$out"
     fi
     expect_status "/mcp does not exist while MCP is off" 404 "$cid" -X POST http://127.0.0.1:8080/mcp
+    expect_status "/mcp/file does not exist while MCP is off" 404 "$cid" http://127.0.0.1:8080/mcp/file
     docker rm -f "$cid" >/dev/null
   done
 }
