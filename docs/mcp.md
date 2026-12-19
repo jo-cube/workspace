@@ -77,8 +77,9 @@ folders work all the same.
   the folder itself, not a link to it.
 - **A folder in `/workspace` or `/secrets`** can be opened for reading. Everything in
   it counts, such as a `.env` file or the history in `.git`. It cannot be opened for
-  writing, because you would later run what the agent changed; let it work on a clone. Git asks the agent to confirm that it trusts your
-  repository, with the command that it prints.
+  writing, because you would later run what the agent changed; let it work on a clone.
+  Git asks the agent to confirm that it trusts your repository, with the command that it
+  prints.
 - **File permissions still apply,** and the server changes them only for an empty folder
   in `MCP_WRITE_PATHS`: that becomes the agent's, like `/workspace/agent`. If a folder has
   files, make it readable or writable for the user or group `agent` (both 1500) yourself.
