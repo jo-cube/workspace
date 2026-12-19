@@ -279,12 +279,15 @@ test_access() {
     -X POST -H 'Sec-Fetch-Site: cross-site' http://127.0.0.1:8080/code/proxy/8081/healthz
   expect_status "cross-site navigation is allowed" 200 "$localhost" \
     -H 'Sec-Fetch-Site: cross-site' 'http://127.0.0.1:8080/code/?folder=/workspace'
-  if [ "$(docker exec "$localhost" curl --noproxy '*' -s -o /dev/null -w '%{http_code} %{redirect_url}' \
-    --max-time 5 http://127.0.0.1:8080/code)" = "302 http://127.0.0.1:8080/code/" ]; then
-    pass "/code redirects to /code/"
-  else
-    fail "/code redirects to /code/"
-  fi
+  for path in '' '?folder=/workspace&next=//other.example.com/{env.HOME}'; do
+    log="$(docker exec "$localhost" curl --noproxy '*' -gs -o /dev/null -w '%{http_code} %{redirect_url}' \
+      --max-time 5 "http://127.0.0.1:8080/code$path")"
+    if [ "$log" = "302 http://127.0.0.1:8080/code/$path" ]; then
+      pass "/code$path redirects to /code/$path"
+    else
+      fail "/code$path redirects to /code/$path" "$log"
+    fi
+  done
   docker rm -f "$localhost" "$open" >/dev/null
 }
 
@@ -413,9 +416,6 @@ $(docker exec "$cid" sh -c '! pgrep -f "^sleep 4242" || echo LEFT')"
     fail "a transfer reaches only the agent's folders" "$out"
   fi
 
-  out="$(docker logs "$cid" 2>&1)"
-  if grep -q 'mcp: run .*id -un' <<< "$out" && grep -q 'mcp: download .*: sent 5000000 bytes' <<< "$out" &&
-    ! grep -q -e "$token" -e 'file-[A-Z0-9]\{26\}' <<< "$out"; then
   # The server can write to its records of jobs, the agent cannot.
   out="$(mcp_run "$cid" "$token" 'echo record; ln -s file own-link')"
   scenario="$(sed -n '1s/^job \([^:]*\):.*/\1/p' <<< "$out")"
@@ -439,6 +439,9 @@ $(docker exec "$cid" sh -c '! pgrep -f "^sleep 4242" || echo LEFT')"
     fail "write follows the agent's own links and reaches its temporary folder" "$out"
   fi
 
+  out="$(docker logs "$cid" 2>&1)"
+  if grep -q 'mcp: run .*id -un' <<< "$out" && grep -q 'mcp: download .*: sent 5000000 bytes' <<< "$out" &&
+    ! grep -q -e "$token" -e 'file-[A-Z0-9]\{26\}' <<< "$out"; then
     pass "the log has commands and transfers, but neither the token nor a key"
   else
     fail "the log has commands and transfers, but neither the token nor a key"
@@ -728,15 +731,15 @@ test_code() {
   else
     fail "static dashboard responding" "$(docker logs "$cid" 2>&1)"
   fi
-  test_access "$img" "$cid"
-  docker rm -f "$cid" &>/dev/null || true
-
   out="$(docker exec --user dev "$cid" sh -c 'xdg-open "https://example.com/?a=1&b=2"; xdg-open "$(printf "https://example.com/\033[31m")"' 2>&1 || true)"
   if grep -qxF 'https://example.com/?a=1&b=2' <<< "$out" && ! grep -q "$(printf '\033')" <<< "$out"; then
     pass "xdg-open prints the address, but no control characters"
   else
     fail "xdg-open prints the address, but no control characters" "$out"
   fi
+  test_access "$img" "$cid"
+  docker rm -f "$cid" &>/dev/null || true
+
   test_code_auth "$img"
   test_mcp "$img"
   test_requirements "$img"

@@ -44,7 +44,7 @@
 		}
 
 		handle /code {
-			redir * /code/ 302
+			redir * /code/{?query} 302
 		}
 
 		handle_path /code/* {
