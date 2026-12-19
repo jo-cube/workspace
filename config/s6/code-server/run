@@ -1,13 +1,15 @@
 #!/bin/sh
-# code-server — browser IDE on port 8081 (behind Caddy at /code/)
+# code-server — browser IDE (behind Caddy at /code/)
 if [ "${ENABLE_CODE}" != "true" ]; then
   exec sleep infinity
 fi
 
+# app.env brings the image's PATH, and with it directories that dev can write to.
+caddy_group="$(id -g caddy)" || exit 1
+
 . /run/workspace/app.env
-unset JUPYTER_TOKEN
+unset JUPYTER_TOKEN MCP_TOKEN
 export HOME=/home/dev
-export PORT=8081
 
 auth=none
 [ "$WORKSPACE_ACCESS" != login ] || auth=password
@@ -29,9 +31,13 @@ s6-setuidgid dev sh -c '
 }
 EOF
 
-exec s6-setuidgid dev \
+# Root creates the socket, for Caddy only. code-server must not create it by itself: after a crash, what is
+# left of the old process would delete the socket of the new one.
+exec s6-applyuidgid -u 0 -g "$caddy_group" \
+  s6-ipcserver-socketbinder -a 0660 /run/workspace/code-server.socket \
+  s6-setuidgid dev \
   code-server \
-    --bind-addr 127.0.0.1:8081 \
+    --socket-fd 0 \
     --auth "$auth" \
     --disable-telemetry \
     --user-data-dir /home/dev/.config/code-server \

@@ -59,6 +59,8 @@
       text-decoration: none;
     }
 
+    .card[hidden] { display: none; }
+
     .card:hover,
     .card:focus-visible {
       border-color: var(--accent);
@@ -92,11 +94,16 @@
         <strong>Code Server</strong>
         <span>VS Code in your browser</span>
       </a>
-      <a class="card" href="/lab">
+      <a class="card" href="/lab" id="lab" hidden>
         <strong>JupyterLab</strong>
-        <span>Interactive notebooks · full image</span>
+        <span>Interactive notebooks</span>
       </a>
     </nav>
+    <script>
+      // Where JupyterLab is off, /lab does not exist. Any other answer means that it is on.
+      fetch("/lab", { cache: "no-store", redirect: "manual" })
+        .then((answer) => { document.getElementById("lab").hidden = answer.status === 404; });
+    </script>
 
     <footer>
       <a href="/health">Health</a>

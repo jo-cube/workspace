@@ -30,6 +30,7 @@ targets exist solely for build reuse.
 
 ```text
 /workspace       user projects (bind mount)
+/workspace/agent files of the user agent, only with MCP
 /home/dev        persistent user state (named volume)
 /cache           package caches (named volume)
 /opt             image-owned runtimes and tools
@@ -44,20 +45,25 @@ so runtimes must never be installed there.
 
 s6-overlay supervises:
 
-- Caddy on `:8080`
-- code-server on `127.0.0.1:8081`
-- JupyterLab on `127.0.0.1:8888` in `full`
+- Caddy on `:8080`, the only fixed port; notebook kernels open others on the loopback
+- code-server, and JupyterLab in `full`
+- the [MCP server](mcp.md), if `MCP_TOKEN` is set
+
+The last three listen on Unix sockets below `/run` that only Caddy can use, so a program of
+the user `agent` cannot get past Caddy, or answer in the place of a service that is down. On a
+TCP port it could do both.
 
 Each service depends on s6-overlay's `base` bundle, so legacy
 `cont-init.d/00-fix-perms` completes before any service starts. Ours also wait
 for the one-shot `access` service, which applies the [startup rule](#startup-rule).
 Disabled optional services idle without exposing a port.
-Docker health status probes Caddy and every service enabled for the selected
-image, so a failed browser application cannot leave the container healthy.
+Docker health status probes Caddy, through it every service enabled for the selected
+image, and the MCP server if it is on, so a failed one cannot leave the container healthy.
 
 ### Users
 
-code-server and JupyterLab run as `dev`, Caddy as `caddy`. Root only starts and
+code-server and JupyterLab run as `dev`, Caddy as `caddy`, and the MCP server with
+everything it starts as [`agent`](mcp.md). Root only starts and
 checks them, and does not trust what `dev` controls:
 
 - **Programs:** the image's `PATH` starts with tool directories that `dev` can
@@ -71,16 +77,28 @@ checks them, and does not trust what `dev` controls:
 `dev` has passwordless `sudo`, so this is a boundary only where sudo is switched
 off, for example with Docker's `no-new-privileges` option.
 
+`agent` has UID 1500 in every image, because its files stay in `/workspace`. `dev`
+is in the group `agent` to edit those files, never the other way round.
+
+Starting as root and switching users needs a few permissions from the platform;
+[container requirements](container-requirements.md) lists them.
+
 ## Routes
 
 ```text
 /                 static service links
 /health           static 200 response
 /code, /code/*    code-server
-/lab, /lab/*      JupyterLab
+/lab, /lab/*      JupyterLab, only if ENABLE_JUPYTER is true, as in full
+/mcp, /mcp/file   MCP server and its file transfers, only if it is on
 ```
 
 Downstream images can [add routes](#route).
+
+While MCP is on, Caddy adds `Content-Security-Policy: sandbox` to everything under
+`/code/proxy/` and `/code/absproxy/`, where code-server passes on what other programs answer, and
+removes some response headers, unless `WORKSPACE_ALLOW_PORT_SCRIPTS` is `true`; see
+[forwarded ports](mcp.md#forwarded-ports).
 
 Caddy refuses cross-site browser requests (`Sec-Fetch-Site: cross-site`) with
 any method other than `GET` and `HEAD`, on every route.
@@ -111,6 +129,8 @@ start, written to `/run/workspace/jupyter-token` (readable by root only); run
 set `JUPYTER_TOKEN` where `sudo` is switched off. If both are set, each
 application keeps its own. [Authentication](local-development.md#authentication)
 covers the config file and the order of precedence.
+
+`MCP_TOKEN` does not count as a login here; [MCP](mcp.md) has its own rules.
 
 **The host name check is not a login.** It stops web pages in your browser, not
 programs: a process that can connect to the port can send any host name. That
@@ -225,6 +245,11 @@ handle /hello {
   can reach port 8080 can use the route. The service behind it must check access
   itself, including the `Origin` of WebSocket connections. Its pages also share
   an origin with code-server and JupyterLab, so serve only content you trust.
+- **Prefer a Unix socket to a TCP port** if [MCP](mcp.md) may be on. While a service on a port
+  is down, a program of the agent can take the port and answer on the editor's address. Let the
+  startup step create a directory that only the service and Caddy can enter, such as
+  `mkdir -p -m 0710 /run/hello && chown dev:caddy /run/hello`, let the service listen on
+  `/run/hello/socket` with mode `0666`, and use `reverse_proxy unix//run/hello/socket`.
 - Caddy strips `X-Real-Ip`, `X-Scheme`, and `Forwarded` before every route. To
   tell a proxied service about HTTPS, add `header_up X-Forwarded-Proto {forwarded_proto}`
   to `reverse_proxy`; without it, Caddy sends `http`.

@@ -55,8 +55,14 @@ COPY --from=mc-bin /usr/bin/mc /usr/local/bin/mc
 ARG WEBSOCAT_VERSION=1.14.2
 RUN set -eux; \
     source /etc/arch-env; \
-    curl -fsSL "https://github.com/vi/websocat/releases/download/v${WEBSOCAT_VERSION}/websocat.${MUSL_ARCH}" \
-      -o /usr/local/bin/websocat; \
+    case "$TARGETARCH" in \
+      amd64) checksum=cd26f92cb507f620e2d54fe6e126f4dc191f3eee90f2b53bccf07eac0645ec84 ;; \
+      arm64) checksum=cdd6b0bee24c81c537cb9ef257b433625355e0bbe002235f8df1e70acbd2c1dd ;; \
+    esac; \
+    curl -fsSL --retry 5 --retry-all-errors --retry-delay 2 --remove-on-error \
+      -o /usr/local/bin/websocat \
+      "https://github.com/vi/websocat/releases/download/v${WEBSOCAT_VERSION}/websocat.${MUSL_ARCH}"; \
+    printf '%s  /usr/local/bin/websocat\n' "$checksum" | sha256sum --check; \
     chmod +x /usr/local/bin/websocat
 
 # kubectl + helm
@@ -102,18 +108,54 @@ RUN set -eux; \
     awk -v archive="$archive" '$2 == archive' stern-checksums.txt | sha256sum --check; \
     tar -xz -C /usr/local/bin -f "$archive" stern; \
     rm "$archive" stern-checksums.txt; \
-    curl -fsSLo /usr/local/bin/kubectx \
-      "https://github.com/ahmetb/kubectx/releases/download/${KUBECTX_VERSION}/kubectx"; \
-    curl -fsSLo /usr/local/bin/kubens \
-      "https://github.com/ahmetb/kubectx/releases/download/${KUBECTX_VERSION}/kubens"; \
+    curl -fsSL --retry 5 --retry-all-errors --retry-delay 2 --remove-on-error \
+      -o /usr/local/bin/kubectx "https://github.com/ahmetb/kubectx/releases/download/${KUBECTX_VERSION}/kubectx"; \
+    curl -fsSL --retry 5 --retry-all-errors --retry-delay 2 --remove-on-error \
+      -o /usr/local/bin/kubens "https://github.com/ahmetb/kubectx/releases/download/${KUBECTX_VERSION}/kubens"; \
+    printf '%s  %s\n' \
+      1905c04422efe305d5b27f7526c3573a8c00b9e291e825dba6dd8a5350d59037 /usr/local/bin/kubectx \
+      bf81b4a515e96bfb1878e3b85950bd5742d96a5d6b398e737495ab1b3972ef70 /usr/local/bin/kubens \
+      | sha256sum --check; \
     chmod +x /usr/local/bin/kubectx /usr/local/bin/kubens
 
 # xh
 ARG XH_VERSION=0.26.3
 RUN set -eux; \
     source /etc/arch-env; \
-    curl -fsSL "https://github.com/ducaale/xh/releases/download/v${XH_VERSION}/xh-v${XH_VERSION}-${MUSL_ARCH}.tar.gz" \
-      | tar -C /usr/local/bin --strip-components=1 -xz --wildcards "*/xh"
+    case "$TARGETARCH" in \
+      amd64) checksum=cbbf53bd76007d57d95e4bed8ba7fb3b7fcec22af4bdfc1ff119cd5de351e74f ;; \
+      arm64) checksum=a45d8cb6c234c6850f9fc2395fc3544ab7691fb511237f00179aedba1bcd525e ;; \
+    esac; \
+    cd /tmp; \
+    archive="xh-v${XH_VERSION}-${MUSL_ARCH}.tar.gz"; \
+    curl -fsSL --retry 5 --retry-all-errors --retry-delay 2 --remove-on-error \
+      -o "$archive" "https://github.com/ducaale/xh/releases/download/v${XH_VERSION}/${archive}"; \
+    printf '%s  %s\n' "$checksum" "$archive" | sha256sum --check; \
+    tar -xz -C /usr/local/bin --strip-components=1 -f "$archive" --wildcards "*/xh"; \
+    rm "$archive"
+
+# oha (load tests) + ganda (many requests in parallel)
+ARG OHA_VERSION=1.17.0
+ARG GANDA_VERSION=1.1.1
+RUN set -eux; \
+    case "$TARGETARCH" in \
+      amd64) oha_checksum=85c6eb98066b8c8bd513b2dd96fafd8f9863249ea653606bae1ca2e3a75c43d2; \
+        archive=ganda_Linux_x86_64.tar.gz; checksum=397f0c9501bb69a1a8b68c92e13e3d23730d3ce0a5eada9f3fbf210cc73186ea ;; \
+      arm64) oha_checksum=0b360c858f6277a5fca691d38adbd2dbc8c344d049ddf1a12fee8a762351ea24; \
+        archive=ganda_Linux_arm64.tar.gz; checksum=711a873ba7f74862f9dc13b927cf38358ff3060b988360a78ac2223ef1e6415b ;; \
+    esac; \
+    cd /tmp; \
+    curl -fsSL --retry 5 --retry-all-errors --retry-delay 2 --remove-on-error \
+      -o /usr/local/bin/oha "https://github.com/hatoo/oha/releases/download/v${OHA_VERSION}/oha-linux-${TARGETARCH}"; \
+    printf '%s  /usr/local/bin/oha\n' "$oha_checksum" | sha256sum --check; \
+    chmod +x /usr/local/bin/oha; \
+    curl -fsSL --retry 5 --retry-all-errors --retry-delay 2 --remove-on-error \
+      -o "$archive" "https://github.com/tednaleid/ganda/releases/download/v${GANDA_VERSION}/${archive}"; \
+    printf '%s  %s\n' "$checksum" "$archive" | sha256sum --check; \
+    tar -xz --no-same-owner -C /usr/local/bin -f "$archive" ganda; \
+    rm "$archive"; \
+    oha --version; \
+    ganda --version
 
 # lazygit
 ARG LAZYGIT_VERSION=0.66.2
@@ -133,8 +175,17 @@ RUN set -eux; \
 ARG DELTA_VERSION=0.20.1
 RUN set -eux; \
     source /etc/arch-env; \
-    curl -fsSL "https://github.com/dandavison/delta/releases/download/${DELTA_VERSION}/delta-${DELTA_VERSION}-${GNU_ARCH}-unknown-linux-gnu.tar.gz" \
-      | tar -C /usr/local/bin --strip-components=1 -xz --wildcards "*/delta"
+    case "$TARGETARCH" in \
+      amd64) checksum=50f08c879f84c81ceb220e476491a7f492d2c9c671e79918cc44badf961a6240 ;; \
+      arm64) checksum=da7f4338f593572ff426ae153e0870e2fdc72729416eff551b40cdeb67940db8 ;; \
+    esac; \
+    cd /tmp; \
+    archive="delta-${DELTA_VERSION}-${GNU_ARCH}-unknown-linux-gnu.tar.gz"; \
+    curl -fsSL --retry 5 --retry-all-errors --retry-delay 2 --remove-on-error \
+      -o "$archive" "https://github.com/dandavison/delta/releases/download/${DELTA_VERSION}/${archive}"; \
+    printf '%s  %s\n' "$checksum" "$archive" | sha256sum --check; \
+    tar -xz -C /usr/local/bin --strip-components=1 -f "$archive" --wildcards "*/delta"; \
+    rm "$archive"
 
 # gh CLI (apt handles arch natively)
 RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
@@ -145,9 +196,22 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
       > /etc/apt/sources.list.d/github-cli.list \
     && apt-get update && apt-get install -y --no-install-recommends gh
 
-# just (install script is arch-aware)
-RUN curl -fsSL https://just.systems/install.sh | bash -s -- --to /usr/local/bin \
-    && just --version
+# just
+ARG JUST_VERSION=1.59.0
+RUN set -eux; \
+    source /etc/arch-env; \
+    case "$TARGETARCH" in \
+      amd64) checksum=409044617b6f06517c1035e55ca38c8c856ff8b650e41bc2aa1ef82d5903a23e ;; \
+      arm64) checksum=23871b1702bfd550fb5f901778fd4290ecf2ee034a45a889fbe96d89b188086d ;; \
+    esac; \
+    cd /tmp; \
+    archive="just-${JUST_VERSION}-${MUSL_ARCH}.tar.gz"; \
+    curl -fsSL --retry 5 --retry-all-errors --retry-delay 2 --remove-on-error \
+      -o "$archive" "https://github.com/casey/just/releases/download/${JUST_VERSION}/${archive}"; \
+    printf '%s  %s\n' "$checksum" "$archive" | sha256sum --check; \
+    tar -xz --no-same-owner -C /usr/local/bin -f "$archive" just; \
+    rm "$archive"; \
+    just --version
 
 # DuckDB (SHA256 digests published with the v2.0.0 release assets)
 ARG DUCKDB_VERSION=2.0.0

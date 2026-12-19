@@ -1,0 +1,10 @@
+# Gives the agent's folder a volume of its own, for MCP on macOS; see docs/mcp.md#macos.
+# Set COMPOSE_FILE=compose.yaml:compose.mcp.yaml in .env to use it.
+
+services:
+  workspace:
+    volumes:
+      - agent:/workspace/agent
+
+volumes:
+  agent:

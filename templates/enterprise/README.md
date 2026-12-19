@@ -82,6 +82,7 @@ a deployment-specific UID or mount policy on a multi-user host.
 
 - [Architecture](docs/architecture.md)
 - [Configuration guide](docs/configuration.md)
+- [Platform requirements](docs/configuration.md#platform-requirements): user, capabilities, Kubernetes
 
 ## Agent notes
 

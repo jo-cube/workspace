@@ -8,6 +8,7 @@ Containerized development workspace images and an enterprise overlay template.
 |-----------|---------|
 | [`docker/`](docker/) | Internal image layers and the shared runtime overlay. |
 | [`config/`](config/) | Runtime Caddy, s6, shell, dotfile, and dashboard config. |
+| [`mcp/`](mcp/) | MCP server for local agents. |
 | [`scripts/`](scripts/) | Local/runtime validation helpers. |
 | [`docs/`](docs/) | Operational documentation. |
 | [`templates/enterprise/`](templates/enterprise/) | Enterprise CA, proxy, registry, Git, and internal-tool overlay. |
@@ -124,6 +125,9 @@ platform secret store.
 - [Local development](docs/local-development.md)
 - [Tool manifest](docs/tools.md)
 - [Architecture](docs/architecture.md)
+- [Agents over MCP](docs/mcp.md): let a local agent work in the workspace as its own user;
+  [connect a client](docs/mcp-clients.md)
+- [Container requirements](docs/container-requirements.md): user, capabilities, Kubernetes
 - [Coder integration](docs/coder.md)
 - [Releasing](docs/releasing.md)
 

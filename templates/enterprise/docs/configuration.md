@@ -168,6 +168,63 @@ secrets/
 
 Mounted read-only at `/secrets/` in the container.
 
+## Agents over MCP
+
+MCP lets an agent on a person's laptop, such as Claude Code or Codex, run commands in the
+workspace as a separate user and move files both ways. It is off until you set
+`MCP_TOKEN`. [Agents over MCP](https://github.com/jo-cube/workspace/blob/main/docs/mcp.md) describes
+it; this section has what matters when you run it for others.
+
+**Switch it on**
+
+1. Set a login, such as `PASSWORD`, with at least 20 characters (`openssl rand -hex 16`).
+   `WORKSPACE_ALLOW_NO_AUTH` is not enough.
+2. Set `MCP_TOKEN` to the output of `openssl rand -hex 32`, one per workspace. It is a secret
+   like the password: put it in `runtime-config/config.env` or your platform's secret store,
+   never in the image or in Git.
+3. On macOS, add the volume that `compose.yaml` shows as a comment.
+4. Restart. The log says `MCP is on at /mcp`, or why not.
+5. Each person [connects their client](https://github.com/jo-cube/workspace/blob/main/docs/mcp-clients.md).
+
+**It needs** a Linux kernel with Landlock, 5.13 or newer, on the machine that runs the
+container. Before 6.2, [some programs](https://github.com/jo-cube/workspace/blob/main/docs/mcp.md#older-kernels)
+of the agent fail. The container itself needs nothing beyond the
+[usual requirements](https://github.com/jo-cube/workspace/blob/main/docs/container-requirements.md).
+
+**A proxy in front** must
+
+- pass on the `Authorization` header, for `/mcp` and `/mcp/file`, and not ask for a browser login there;
+- send `X-Forwarded-Proto: https` and keep the `Host` header, or the addresses for file transfers are wrong;
+- allow requests of at least 60 seconds, because a tool call waits up to 50;
+- allow large and long requests if people move large files. Otherwise they have to
+  [split them](https://github.com/jo-cube/workspace/blob/main/docs/mcp.md#move-files).
+
+**Limit it:** by default the agent has only its own folder. `MCP_READ_PATHS` and `MCP_WRITE_PATHS`
+[open more](https://github.com/jo-cube/workspace/blob/main/docs/mcp.md#open-more-folders-to-it).
+A configuration file with a login in such a folder gives the agent that login. The agent uses the
+container's network, so restrict that on your platform if it must not reach everything.
+
+**Do not build files with mode `0666` or `0777` into the image:** with a newer kernel, the agent
+[can empty them](https://github.com/jo-cube/workspace/blob/main/docs/mcp.md#what-is-not-prevented).
+
+**What you accept** by switching it on: whoever has the token can run any program in the container
+as the user `agent`, use its network, CPU, memory, and disk, and copy files out of the agent's folders.
+What they cannot reach, and what is not prevented, is in
+[Agents over MCP](https://github.com/jo-cube/workspace/blob/main/docs/mcp.md#what-it-cannot-reach).
+
+**Forbid it** for everyone, whatever variables are set, in the `Dockerfile`:
+
+```dockerfile
+RUN rm /usr/local/libexec/workspace-mcp
+```
+
+## Platform requirements
+
+The container must start as root, with the capabilities `SETUID`, `SETGID`, `CHOWN`,
+and `KILL`, and with the image's `ENTRYPOINT`. If your platform restricts containers, read
+[container requirements](https://github.com/jo-cube/workspace/blob/main/docs/container-requirements.md),
+which has a Kubernetes `securityContext`.
+
 ## Hardening
 
 Both are off by default, because each takes something away. Uncomment them in
@@ -181,7 +238,12 @@ Both are off by default, because each takes something away. Uncomment them in
   JupyterLab: only root can read the generated token.
 - **No port previews:** `CS_DISABLE_PROXY=1`. code-server shows programs that listen
   on a port under `/code/proxy/<port>/`, on the same origin as the editor and
-  JupyterLab. A script in such a page can therefore use both with your session.
+  JupyterLab. A script in such a page can therefore use both with your session, so while
+  MCP is on, these pages
+  [run no scripts](https://github.com/jo-cube/workspace/blob/main/docs/mcp.md#forwarded-ports)
+  even without this setting. With it, a
+  [login that ends at `localhost`](https://github.com/jo-cube/workspace/blob/main/docs/tools.md#logins-that-open-a-browser)
+  can come back only through `curl`.
 
 ## Environment variables
 
@@ -190,6 +252,9 @@ Both are off by default, because each takes something away. Uncomment them in
 | `HTTP_PROXY` / `HTTPS_PROXY` | Corporate proxy |
 | `NO_PROXY` | Proxy bypass list |
 | `NPM_TOKEN` | npm registry auth |
+| `MCP_TOKEN` | Switches on [MCP](#agents-over-mcp) |
+| `MCP_READ_PATHS` / `MCP_WRITE_PATHS` | More folders for the agent, separated by colons |
+| `WORKSPACE_ALLOW_PORT_SCRIPTS` | `true` lets pages on forwarded ports run scripts and set cookies while MCP is on, [at a risk](https://github.com/jo-cube/workspace/blob/main/docs/mcp.md#forwarded-ports) |
 | `PIP_INDEX_URL` | Python package index |
 | `VAULT_ADDR` | HashiCorp Vault address |
 | `VAULT_TOKEN` | Vault auth (prefer /secrets/ mount) |

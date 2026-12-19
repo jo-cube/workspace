@@ -49,8 +49,8 @@ RUN ln -sf /usr/bin/fdfind /usr/local/bin/fd \
 
 # Arch mapping — computed once from TARGETARCH, sourced by downstream RUNs.
 # Only generic/reusable patterns live here. Tool-specific quirks belong in their Dockerfiles.
-# MUSL_ARCH:  x86_64-unknown-linux-musl / aarch64-unknown-linux-musl  (xh, delta, hyperfine)
-# GNU_ARCH:   x86_64 / aarch64                                        (s6-overlay, lazygit)
+# MUSL_ARCH:  x86_64-unknown-linux-musl / aarch64-unknown-linux-musl  (starship, just, websocat, xh)
+# GNU_ARCH:   x86_64 / aarch64                                        (s6-overlay, uv, rustup, delta)
 RUN <<EOF
 set -eu
 case "${TARGETARCH}" in
@@ -81,8 +81,21 @@ RUN set -eux; \
 COPY --from=caddy-bin /usr/bin/caddy /usr/bin/caddy
 
 # Starship prompt
-RUN curl -fsSL https://starship.rs/install.sh | sh -s -- --yes \
-    && starship --version
+ARG STARSHIP_VERSION=1.28.0
+RUN set -eux; \
+    . /etc/arch-env; \
+    case "$TARGETARCH" in \
+      amd64) checksum=fbb1a6b10f148b0cc7a174601430d0f29b80df2a115f2ab2cfc3b1c744df0e04 ;; \
+      arm64) checksum=d29296faadd11db877086492dca0a3e8bb042ddaf9c3501323102a35ea20a499 ;; \
+    esac; \
+    cd /tmp; \
+    archive="starship-${MUSL_ARCH}.tar.gz"; \
+    curl -fsSL --retry 5 --retry-all-errors --retry-delay 2 --remove-on-error \
+      -o "$archive" "https://github.com/starship/starship/releases/download/v${STARSHIP_VERSION}/${archive}"; \
+    printf '%s  %s\n' "$checksum" "$archive" | sha256sum --check; \
+    tar -xz --no-same-owner -C /usr/local/bin -f "$archive" starship; \
+    rm "$archive"; \
+    starship --version
 
 # Create dev user (Ubuntu 26.04 ships with an 'ubuntu' user at UID/GID 1000)
 ARG DEV_UID=1000

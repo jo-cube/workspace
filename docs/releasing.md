@@ -45,8 +45,8 @@ They list High and Critical findings that have a fix.
   their digests. If the stored digests have expired, rerun all jobs.
 - Tags are updated one after another. If publishing stops halfway, rerun it.
 - Do not rerun an old stable release: it moves `latest` and the other shared tags
-  back. A rebuild can also differ from the original, because some installers and
-  packages are resolved at build time.
+  back. A rebuild can also differ from the original, because SDKMAN, the
+  Rust toolchain, and some packages are resolved at build time.
 - The workflow uses only `GITHUB_TOKEN`. For a permission error, check the
   repository's access in the settings of the `workspace` package. The package must
   be public: users and the test job pull without a login.
