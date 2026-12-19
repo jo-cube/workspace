@@ -77,6 +77,8 @@ their contents nor `MCP_TOKEN` pass through the model.
 - **An upload** appears when it is complete, or not at all. It replaces an existing file only if
   the agent asks for that.
 - **A download that breaks off** continues with the same command and `-C -`.
+- **An agent made what you fetch.** Look at a program or document from the workspace before you
+  run or open it on the laptop.
 - **Limits:** 10 transfers at once, and 100 commands waiting. A transfer ends after a minute
   without data.
 

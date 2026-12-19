@@ -6,6 +6,26 @@
 new version instead, then run `just start <flavor>`. Until then, this page describes
 an image you may not be running.
 
+## From v2.0.0 to v2.1.0
+
+Your data and logins stay as they are, and most people have nothing to do. New is
+[MCP](mcp.md), which lets an agent on your laptop work in the workspace. It is off until
+you set `MCP_TOKEN`.
+
+- **To use MCP with an older copy of our `compose.yaml` or enterprise template,** add
+  `MCP_TOKEN`, `MCP_READ_PATHS`, and `MCP_WRITE_PATHS` to the `environment` list. Without
+  that, only values in `config.env` reach the container. On macOS, also take over
+  [the volume](mcp.md#macos).
+- **A container that cannot work now stops and says why,** for example with `--user`,
+  `--cap-drop ALL`, `--init`, or a read-only `/run`. With the first two, it used to keep
+  running without ever answering. See [container requirements](container-requirements.md).
+- **There is a new user and group `agent`, both with ID 1500,** and `dev` is a member of the
+  group. If your own image creates a user or group with that name or ID, choose another.
+  If files in your volumes belong to ID 1500, change their owner before you switch MCP on.
+- **The path `/mcp` is taken while MCP is on,** also if your own image has a Caddy route there.
+- **`xdg-open` exists and prints the address,** because the container has no browser. See
+  [logins that open a browser](tools.md#logins-that-open-a-browser).
+
 ## From v1.5.1 to v2.0.0
 
 Your `/workspace`, `/home/dev`, and `/cache` data stays as it is. Find the sections
