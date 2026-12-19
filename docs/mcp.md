@@ -214,7 +214,9 @@ the kernel's.
 - **An identity that the platform gives to the container** over the network, such
   as a cloud metadata address. Ask for a container without one.
 - **Programs you start on a port without a login**, such as a development server, a
-  debugger, or a database. The agent can connect to them.
+  debugger, or a database. The agent can connect to them. **Through a debugger, for example
+  `node --inspect`, it can run code as you and then become root.** Switch MCP off, or do not
+  debug, while an agent that you do not trust is at work.
 - **Files it wrote that you run later**: scripts, build files, Git hooks, editor
   tasks. Review them first. Git refuses to work in the agent's repositories as
   you ("dubious ownership"), because their configuration can run commands. Keep it
