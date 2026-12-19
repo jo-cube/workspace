@@ -568,7 +568,7 @@ $(docker exec "$cid" sh -c '! pgrep -f "^sleep 4242" || echo LEFT')"
     case "$scenario" in
       login) set -- -e "MCP_TOKEN=$token" -e WORKSPACE_ALLOW_NO_AUTH=true ;;
       token) set -- -e MCP_TOKEN=short -e PASSWORD=mcp-password-0123456789 ;;
-      password) set -- -e "MCP_TOKEN=$token" -e PASSWORD=only-19-characters- ;;
+      password) set -- -e "MCP_TOKEN=$token" -e PASSWORD=only-19-characters- -e JUPYTER_TOKEN=mcp-password-0123456789 ;;
       characters) set -- -e "MCP_TOKEN=$token\"" -e PASSWORD=mcp-password-0123456789 ;;
     esac
     cid="$(docker run -d --label "$SMOKE_LABEL" "$@" "$img")"
