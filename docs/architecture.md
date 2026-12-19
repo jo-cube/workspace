@@ -45,16 +45,19 @@ so runtimes must never be installed there.
 
 s6-overlay supervises:
 
-- Caddy on `:8080`
-- code-server on `127.0.0.1:8081`
-- JupyterLab on `127.0.0.1:8888` in `full`
-- the [MCP server](mcp.md) on a Unix socket, if `MCP_TOKEN` is set
+- Caddy on `:8080`, the only port of ours
+- code-server, and JupyterLab in `full`
+- the [MCP server](mcp.md), if `MCP_TOKEN` is set
+
+The last three listen on Unix sockets below `/run`. Only Caddy can connect to those of
+code-server and JupyterLab, so a program of the user `agent` cannot get past Caddy, or
+answer in the place of an application that is down. On a TCP port it could do both.
 
 Each service depends on s6-overlay's `base` bundle, so legacy
 `cont-init.d/00-fix-perms` completes before any service starts. Ours also wait
 for the one-shot `access` service, which applies the [startup rule](#startup-rule).
 Disabled optional services idle without exposing a port.
-Docker health status probes Caddy, every service enabled for the selected
+Docker health status probes Caddy, through it every service enabled for the selected
 image, and the MCP server if it is on, so a failed one cannot leave the container healthy.
 
 ### Users

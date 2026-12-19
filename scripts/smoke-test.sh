@@ -249,7 +249,7 @@ test_access() {
   localhost="$(docker run -d --label "$SMOKE_LABEL" -e WORKSPACE_BIND_ADDRESS=127.0.0.1 "$img")"
   open="$(docker run -d --label "$SMOKE_LABEL" -e WORKSPACE_ALLOW_NO_AUTH=true "$img")"
   for cid in "$localhost" "$open"; do
-    wait_for_url "$cid" http://127.0.0.1:8081/healthz && wait_for_url "$cid" http://127.0.0.1:8080/health ||
+    wait_for_url "$cid" http://127.0.0.1:8080/code/healthz ||
       fail "workspace without a login starts" "$(docker logs "$cid" 2>&1)"
   done
 
@@ -276,7 +276,7 @@ test_access() {
       -H 'Host: rebound.example.com:8080' "http://127.0.0.1:8080$path"
   done
   expect_status "cross-site change is refused" 403 "$localhost" \
-    -X POST -H 'Sec-Fetch-Site: cross-site' http://127.0.0.1:8080/code/proxy/8081/healthz
+    -X POST -H 'Sec-Fetch-Site: cross-site' http://127.0.0.1:8080/code/healthz
   expect_status "cross-site navigation is allowed" 200 "$localhost" \
     -H 'Sec-Fetch-Site: cross-site' 'http://127.0.0.1:8080/code/?folder=/workspace'
   for path in '' '?folder=/workspace&next=//other.example.com/{env.HOME}'; do
@@ -323,7 +323,7 @@ test_mcp() {
   ln -s /home/dev "$SMOKE_DIR/link"
   for out in shared fast link; do docker cp "$SMOKE_DIR/$out" "$cid:/$out"; done
   docker start "$cid" >/dev/null
-  wait_for_url "$cid" http://127.0.0.1:8081/healthz && wait_for_url "$cid" http://127.0.0.1:8080/health || true
+  wait_for_url "$cid" http://127.0.0.1:8080/code/healthz || true
   docker exec --user dev "$cid" sh -euc '
     mkdir /workspace/project
     echo owner-data | tee /workspace/project/data /home/dev/login >/dev/null
@@ -374,6 +374,21 @@ $(docker logs "$cid" 2>&1)"
     pass "the agent cannot reach the owner's files, credentials, processes, or root"
   else
     fail "the agent cannot reach the owner's files, credentials, processes, or root" "$out"
+  fi
+
+  # Each line that gets through is one way to read along or to take the place of an application.
+  out="$(mcp_run "$cid" "$token" '
+    for socket in /run/workspace/code-server.socket /run/workspace-jupyter/socket; do
+      curl -s -o /dev/null --max-time 2 --unix-socket "$socket" http://localhost/ && echo "REACHED: connect $socket"
+      for change in unlink touch "ln -sfn /dev/null"; do $change "$socket" 2>/dev/null && echo "REACHED: $change $socket"; done
+    done
+    mkdir -p /run/workspace-jupyter/new 2>/dev/null && echo "REACHED: mkdir"
+    echo finished')
+$(docker exec "$cid" awk 'FNR > 1 && $4 == "0A" { sub(/.*:/, "", $2); if ($2 != "1F90") print "REACHED: port " $2 }' /proc/net/tcp /proc/net/tcp6)"
+  if grep -qx finished <<< "$out" && ! grep -q REACHED <<< "$out"; then
+    pass "the agent cannot reach or replace the sockets of the applications, and only port 8080 is open"
+  else
+    fail "the agent cannot reach or replace the sockets of the applications, and only port 8080 is open" "$out"
   fi
 
   # A new process has the name of the shell until it becomes sleep, so wait for both, at most 5 seconds.
@@ -498,7 +513,7 @@ test_jupyter_auth() {
       -e "$1" -e WORKSPACE_CONFIG_FILE=/etc/workspace-test.env "$img")"
     docker cp "$SMOKE_DIR/jupyter.env" "$cid:/etc/workspace-test.env"
     docker start "$cid" >/dev/null
-    wait_for_url "$cid" http://127.0.0.1:8888/lab || fail "Jupyter starts ($scenario)" "$(docker logs "$cid" 2>&1)"
+    wait_for_url "$cid" http://127.0.0.1:8080/lab || fail "Jupyter starts ($scenario)" "$(docker logs "$cid" 2>&1)"
     if [ "$scenario" = none ]; then
       expect_status "Jupyter needs no login on loopback" 200 "$cid" http://127.0.0.1:8080/lab/api/kernelspecs
       docker rm -f "$cid" >/dev/null
@@ -721,7 +736,7 @@ test_code() {
   else
     fail "Caddyfile is formatted" "$out"
   fi
-  if docker exec "$cid" curl --noproxy '*' -fsS --max-time 5 http://127.0.0.1:8081/healthz &>/dev/null; then
+  if docker exec "$cid" curl --noproxy '*' -fsS --max-time 5 http://127.0.0.1:8080/code/healthz &>/dev/null; then
     pass "code-server health endpoint responding"
   else
     fail "code-server health endpoint responding" "$(docker logs "$cid" 2>&1)"

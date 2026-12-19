@@ -7,8 +7,9 @@ export PATH=/command:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bi
 check() { curl --noproxy '*' -fsS --max-time 3 "$@" >/dev/null; }
 
 check http://127.0.0.1:8080/health
-[ "${ENABLE_CODE:-false}" != "true" ] || check http://127.0.0.1:8081/healthz
-[ "${ENABLE_JUPYTER:-false}" != "true" ] || check http://127.0.0.1:8888/lab
+# Only Caddy can connect to the sockets of the applications.
+[ "${ENABLE_CODE:-false}" != "true" ] || check http://127.0.0.1:8080/code/healthz
+[ "${ENABLE_JUPYTER:-false}" != "true" ] || check http://127.0.0.1:8080/lab
 [ ! -e /run/workspace/mcp ] || check http://localhost/health --unix-socket /run/workspace-mcp/socket
 
 # Docker's timeout leaves child processes behind, so each drop-in gets its own.
