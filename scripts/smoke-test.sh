@@ -731,6 +731,12 @@ test_code() {
   test_access "$img" "$cid"
   docker rm -f "$cid" &>/dev/null || true
 
+  out="$(docker exec --user dev "$cid" sh -c 'xdg-open "https://example.com/?a=1&b=2"; xdg-open "$(printf "https://example.com/\033[31m")"' 2>&1 || true)"
+  if grep -qxF 'https://example.com/?a=1&b=2' <<< "$out" && ! grep -q "$(printf '\033')" <<< "$out"; then
+    pass "xdg-open prints the address, but no control characters"
+  else
+    fail "xdg-open prints the address, but no control characters" "$out"
+  fi
   test_code_auth "$img"
   test_mcp "$img"
   test_requirements "$img"

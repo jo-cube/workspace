@@ -53,6 +53,9 @@ RUN chmod +x /etc/cont-init.d/*
 COPY scripts/decide-access.sh scripts/decide-mcp.sh scripts/doctor.sh scripts/entrypoint.sh scripts/healthcheck.sh /scripts/
 RUN chmod +x /scripts/*.sh
 
+# Where the package xdg-utils has the real one, so installing that replaces ours.
+COPY --chmod=0755 scripts/xdg-open.sh /usr/bin/xdg-open
+
 # Drop-in directories for downstream images; see docs/architecture.md
 RUN mkdir -p /etc/caddy/conf.d /etc/workspace-health.d
 

@@ -78,6 +78,22 @@ Update consumers of those formats using the
 Stern 1.35 custom templates using `--timestamps` must print `.Timestamp`
 explicitly; `.Message` now contains only the message. Built-in output is unchanged.
 
+## Logins that open a browser
+
+The container has no browser. In the editor's terminal, programs that respect `BROWSER`
+open the address in yours. Elsewhere, `xdg-open` prints the address, and you open it. If you
+install the package `xdg-utils` in your own image, it replaces our `xdg-open`.
+
+A login that ends by redirecting the browser to `localhost` cannot come back to the
+container, because `localhost` is then your laptop. Use the variant with a code:
+
+| Program | Command |
+|---------|---------|
+| Azure CLI | `az login --use-device-code` |
+| Google Cloud CLI | `gcloud auth login --no-launch-browser` |
+
+`gh auth login` works with a code by itself. Neither `az` nor `gcloud` is in our images.
+
 ## Full-only tools
 
 ```text
