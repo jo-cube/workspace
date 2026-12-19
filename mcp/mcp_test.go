@@ -240,6 +240,30 @@ func TestJobs(t *testing.T) {
 	}
 }
 
+func TestExplainCwd(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "file")
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	refused := &os.PathError{Op: "fork/exec", Path: "/proc/self/exe", Err: unix.EACCES}
+	other := &os.PathError{Op: "fork/exec", Path: "/proc/self/exe", Err: unix.EAGAIN}
+	for _, c := range []struct {
+		cwd  string
+		err  error
+		want string
+	}{
+		{dir + "/missing", refused, "does not exist"},
+		{file, refused, "is not a folder"},
+		{dir, refused, "your folders are " + agentFolder},
+		{dir, other, other.Error()},
+	} {
+		if got := explainCwd(c.cwd, c.err).Error(); !strings.Contains(got, c.want) {
+			t.Errorf("%s, %v: %q", c.cwd, c.err, got)
+		}
+	}
+}
+
 // emptyFile tries, inside a jail, every way to empty the file outside, and what must still work on the file own.
 func emptyFile(outside, own string) {
 	show := func(name string, errno error) { fmt.Printf("%s: %v\n", name, errno) }

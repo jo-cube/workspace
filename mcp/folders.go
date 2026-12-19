@@ -91,6 +91,11 @@ func usableFolders() []string {
 	return open
 }
 
+// allFolders describes every folder that is open to the agent.
+func allFolders() []string {
+	return append([]string{agentFolder}, usableFolders()...)
+}
+
 // openFolder opens a directory without following a link anywhere in its path, and creates missing ones if
 // asked to. The agent can swap a folder inside one that it may write to, and then make the server start again.
 func openFolder(path string, create bool) (int, error) {

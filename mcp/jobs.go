@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log"
 	"os"
 	"os/exec"
@@ -116,7 +117,7 @@ func (js *jobs) start(command, cwd, input string, limit time.Duration) (*job, er
 	if err := cmd.Start(); err != nil {
 		outRead.Close()
 		reportRead.Close()
-		return abandon(err)
+		return abandon(explainCwd(cwd, err))
 	}
 	j.pid = cmd.Process.Pid
 	js.supervisors[j.pid] = true
@@ -155,6 +156,21 @@ func (js *jobs) start(command, cwd, input string, limit time.Duration) (*job, er
 		js.forgetOld()
 	}()
 	return j, nil
+}
+
+// explainCwd says why a command could not start in cwd, if that is the reason. The kernel reports a directory that the
+// agent may not enter as if the program could not be run.
+func explainCwd(cwd string, err error) error {
+	info, statErr := os.Stat(cwd)
+	switch {
+	case errors.Is(statErr, fs.ErrNotExist):
+		return fmt.Errorf("cwd %s does not exist", cwd)
+	case statErr == nil && !info.IsDir():
+		return fmt.Errorf("cwd %s is not a folder", cwd)
+	case errors.Is(err, fs.ErrPermission):
+		return fmt.Errorf("you may not use %s as cwd; your folders are %s", cwd, strings.Join(allFolders(), ", "))
+	}
+	return err
 }
 
 func (js *jobs) copyOutput(j *job, output *os.File, from io.Reader) {
