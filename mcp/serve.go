@@ -45,6 +45,7 @@ func serve(configFile string) error {
 		return fmt.Errorf("there is no socket on file descriptor 0: %w", err)
 	}
 	unix.Umask(0o002)
+	files := newTransfers(append([]folder{{agentFolder, true}}, extraFolders()...), jobDir, defaultTransferLimits)
 	js, err := newJobs(configFile, jobDir, defaultLimits)
 	if err != nil {
 		return err
@@ -52,7 +53,8 @@ func serve(configFile string) error {
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/health", func(w http.ResponseWriter, _ *http.Request) { fmt.Fprintln(w, "OK") })
-	mux.Handle("/mcp", guard(hash, mcpHandler(js)))
+	mux.Handle("/mcp", guard(hash, mcpHandler(js, files)))
+	mux.Handle(transferPath, files) // asks for a key of its own
 	server := &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second, MaxHeaderBytes: 32 << 10}
 	stop, cancel := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer cancel()
@@ -65,14 +67,28 @@ func serve(configFile string) error {
 	if err := server.Serve(listener); !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}
+	files.wait(3 * time.Second)
 	return nil
 }
 
-func mcpHandler(js *jobs) http.Handler {
-	server := newServer(js)
-	return mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, &mcp.StreamableHTTPOptions{
+func mcpHandler(js *jobs, files *transfers) http.Handler {
+	server := newServer(js, files)
+	handler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, &mcp.StreamableHTTPOptions{
 		Stateless: true, JSONResponse: true, MaxRequestBodyBytes: maxRequest,
 	})
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.Header.Set("Host", r.Host) // tools see only the headers, and Go keeps this one apart
+		handler.ServeHTTP(w, r)
+	})
+}
+
+func foreignOrigin(r *http.Request) bool {
+	origin := r.Header.Get("Origin")
+	if origin == "" {
+		return false
+	}
+	parsed, err := url.Parse(origin)
+	return err != nil || parsed.Host == "" || !strings.EqualFold(parsed.Host, r.Host)
 }
 
 // guard lets a request through only with the right token. It reads no body before that.
@@ -82,11 +98,9 @@ func mcpHandler(js *jobs) http.Handler {
 func guard(hash []byte, next http.Handler) http.Handler {
 	failures := &bucket{tokens: 10, max: 10, every: 6 * time.Second}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if origin := r.Header.Get("Origin"); origin != "" {
-			if parsed, err := url.Parse(origin); err != nil || parsed.Host == "" || !strings.EqualFold(parsed.Host, r.Host) {
-				http.Error(w, "Foreign Origin refused.", http.StatusForbidden)
-				return
-			}
+		if foreignOrigin(r) {
+			http.Error(w, "Foreign Origin refused.", http.StatusForbidden)
+			return
 		}
 		given := sha256.Sum256([]byte(bearer(r.Header)))
 		if subtle.ConstantTimeCompare(given[:], hash) != 1 {

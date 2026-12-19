@@ -91,9 +91,9 @@ func usableFolders() []string {
 	return open
 }
 
-// openFolder opens a directory without following a link anywhere in its path. The agent can swap a folder
-// inside one that it may write to, and then make the server start again.
-func openFolder(path string) (int, error) {
+// openFolder opens a directory without following a link anywhere in its path, and creates missing ones if
+// asked to. The agent can swap a folder inside one that it may write to, and then make the server start again.
+func openFolder(path string, create bool) (int, error) {
 	fd, err := unix.Open("/", unix.O_PATH|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
 	for name := range strings.SplitSeq(strings.Trim(path, "/"), "/") {
 		if err != nil {
@@ -101,6 +101,11 @@ func openFolder(path string) (int, error) {
 		}
 		parent := fd
 		fd, err = unix.Openat(parent, name, unix.O_PATH|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+		if create && err == unix.ENOENT {
+			if err = unix.Mkdirat(parent, name, 0o777); err == nil || err == unix.EEXIST {
+				fd, err = unix.Openat(parent, name, unix.O_PATH|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+			}
+		}
 		unix.Close(parent)
 	}
 	return fd, err

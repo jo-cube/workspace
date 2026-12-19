@@ -51,7 +51,7 @@ func TestMain(m *testing.M) {
 
 func testServer(t *testing.T, js *jobs) *httptest.Server {
 	hash := sha256.Sum256([]byte(testToken))
-	server := httptest.NewServer(guard(hash[:], mcpHandler(js)))
+	server := httptest.NewServer(guard(hash[:], mcpHandler(js, newTransfers(nil, t.TempDir(), defaultTransferLimits))))
 	t.Cleanup(server.Close)
 	return server
 }
@@ -598,7 +598,7 @@ func TestProtocolRevisions(t *testing.T) {
 		for _, tool := range tools.Tools {
 			names = append(names, tool.Name)
 		}
-		if got := fmt.Sprint(names); got != "[output run stop write]" {
+		if got := fmt.Sprint(names); got != "[download output run stop upload write]" {
 			t.Errorf("%s: tools %s", version, got)
 		}
 		if got := session.InitializeResult(); got.ProtocolVersion != version || !strings.Contains(got.Instructions, agentFolder) {

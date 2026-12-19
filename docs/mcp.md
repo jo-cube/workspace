@@ -35,6 +35,8 @@ credential opens `/mcp`.
 | `output` | Lists jobs, or reads the output of one |
 | `stop` | Ends a job and every process it started |
 | `write` | Writes a file, or replaces one piece of text in it |
+| `upload` | Returns a command that sends a file from the laptop to the workspace |
+| `download` | Returns a command that fetches a file from the workspace |
 
 | Limit | Value |
 |-------|-------|
@@ -56,6 +58,33 @@ read-only: for another one, the agent sets `RUSTUP_HOME` to a folder of its own.
 **Sharing files:** you can open and edit the agent's files in the editor. It can
 read what you put into its folder, but works on a copy: directories that you
 created are read-only for it.
+
+## Move files
+
+Ask the agent on your laptop to send a file to the workspace or to fetch one. The tools
+`upload` and `download` return a `curl` command, which the agent runs in the laptop's shell
+(on Windows, as `curl.exe`). Files of any type go through, up to 20 GB for an upload; neither
+their contents nor `MCP_TOKEN` pass through the model.
+
+- **The command has a key** for one file, one direction, and one complete transfer. The key
+  expires after 10 minutes without a transfer and when the MCP server restarts. It is the
+  only login that the command needs, so treat an unused command like a password.
+- **Paths:** files in `/workspace/agent` and the [folders that you open](#open-more-folders-to-it),
+  for an upload only those that the agent may write to. Links are refused. For a folder,
+  the agent packs it with `tar` first.
+- **An upload** appears when it is complete, or not at all. It replaces an existing file only if
+  the agent asks for that.
+- **A download that breaks off** continues with the same command and `-C -`.
+- **Limits:** 10 transfers at once, and 100 commands waiting. A transfer ends after a minute
+  without data.
+
+Behind a proxy:
+
+- **The address in the command** is the one that your client used. If it starts with `http`
+  instead of `https`, the proxy does not send `X-Forwarded-Proto`.
+- **A limit on the size of a request** (status 413) stops large uploads. The agent can split the
+  file on the laptop (`split -b 500m`), upload the parts, and join them with `cat` in the workspace.
+- **A limit on the duration** breaks off long transfers. Downloads can continue; split uploads.
 
 ## Open more folders to it
 
@@ -183,10 +212,13 @@ Every call is in the container log before it runs (`just logs`):
 ```text
 mcp: run cwd="/workspace/agent" input=0 bytes: "go test ./..."
 mcp: write "/workspace/agent/main.go" (312 bytes, replace=false)
+mcp: download "/workspace/agent/report.pdf"
+mcp: download "/workspace/agent/report.pdf": sent 48213 bytes, up to 48213 of 48213, to "203.0.113.7"
 ```
 
 The log has commands, which the agent cannot change or delete, but not file
-contents from `write` or what a script does inside. Failed logins are logged too.
+contents or what a script does inside. Transfers also have a line when they end, with the
+address that connected to the container, which can be your proxy. Failed logins are logged too.
 
 ## macOS
 

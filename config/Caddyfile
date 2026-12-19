@@ -52,13 +52,15 @@
 			}
 		}
 
-		# The MCP server asks for its own token.
+		# The MCP server asks for its own token, or for the one-time key of a file.
 		@mcp {
-			path /mcp
+			path /mcp /mcp/file
 			expression `"{$WORKSPACE_MCP:off}" == "on"`
 		}
 		handle @mcp {
-			reverse_proxy unix//run/workspace-mcp/socket
+			reverse_proxy unix//run/workspace-mcp/socket {
+				header_up X-Forwarded-Proto {forwarded_proto}
+			}
 		}
 
 		import /etc/caddy/conf.d/*.caddy

@@ -102,7 +102,7 @@ func landlock(server bool, configFile string) error {
 			access &= readAccess
 		}
 		// A folder that is gone or was replaced by a link stays closed; the server says which ones are open.
-		if fd, err := openFolder(extra.path); err == nil {
+		if fd, err := openFolder(extra.path, false); err == nil {
 			err = allowOpen(int(ruleset), fd, extra.path, access)
 			unix.Close(fd)
 			if err != nil {

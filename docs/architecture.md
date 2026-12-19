@@ -87,7 +87,7 @@ Starting as root and switching users needs a few permissions from the platform;
 /health           static 200 response
 /code, /code/*    code-server
 /lab, /lab/*      JupyterLab
-/mcp              MCP server, only if it is on
+/mcp, /mcp/file   MCP server and its file transfers, only if it is on
 ```
 
 Downstream images can [add routes](#route).

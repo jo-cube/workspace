@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -52,7 +53,16 @@ type writeInput struct {
 	NewText string  `json:"new_text,omitempty" jsonschema:"Replacement for old_text. Empty deletes it."`
 }
 
-func newServer(js *jobs) *mcp.Server {
+type downloadInput struct {
+	Path string `json:"path" jsonschema:"File in the workspace, absolute or relative to /workspace/agent."`
+}
+
+type uploadInput struct {
+	Path      string `json:"path" jsonschema:"Where to store the file in the workspace, with its name, absolute or relative to /workspace/agent. Missing directories are created."`
+	Overwrite bool   `json:"overwrite,omitempty" jsonschema:"Replace the file if it exists. Default: false."`
+}
+
+func newServer(js *jobs, files *transfers) *mcp.Server {
 	server := mcp.NewServer(&mcp.Implementation{Name: "workspace", Version: "1"}, &mcp.ServerOptions{
 		Instructions: instructions(),
 		Capabilities: &mcp.ServerCapabilities{Tools: &mcp.ToolCapabilities{}},
@@ -155,6 +165,36 @@ func newServer(js *jobs) *mcp.Server {
 		}
 		return reply(text), nil, nil
 	})
+
+	mcp.AddTool(server, &mcp.Tool{
+		Name: "download",
+		Description: "Copy a file from the workspace to the user's computer, of any type and size. Returns a curl command for you to run " +
+			"on the user's computer; the contents do not pass through you. For a folder, pack it with tar first.",
+		Annotations: &mcp.ToolAnnotations{Title: "Fetch a file", ReadOnlyHint: true, OpenWorldHint: &no},
+	}, func(ctx context.Context, req *mcp.CallToolRequest, in downloadInput) (*mcp.CallToolResult, any, error) {
+		path := resolve(in.Path)
+		record(req, "download %q", path)
+		key, size, err := files.offerDownload(path)
+		if err != nil {
+			return nil, nil, err
+		}
+		return reply(downloadReply(baseAddress(req.Extra.Header), key, path, size)), nil, nil
+	})
+
+	mcp.AddTool(server, &mcp.Tool{
+		Name: "upload",
+		Description: "Copy a file from the user's computer to the workspace, of any type and up to 20 GB. Returns a curl command for you to run " +
+			"on the user's computer; the contents do not pass through you.",
+		Annotations: &mcp.ToolAnnotations{Title: "Send a file", DestructiveHint: &yes, OpenWorldHint: &no},
+	}, func(ctx context.Context, req *mcp.CallToolRequest, in uploadInput) (*mcp.CallToolResult, any, error) {
+		path := resolve(in.Path)
+		record(req, "upload %q (overwrite=%t)", path, in.Overwrite)
+		key, err := files.offerUpload(path, in.Overwrite)
+		if err != nil {
+			return nil, nil, err
+		}
+		return reply(uploadReply(baseAddress(req.Extra.Header), key, path)), nil, nil
+	})
 	return server
 }
 
@@ -185,8 +225,10 @@ func reply(text string) *mcp.CallToolResult {
 	return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: strings.ToValidUTF8(text, "\uFFFD")}}}
 }
 
-// record logs a call before it has any effect. File contents never get here, and neither does the token:
-// if a command contains it, it is replaced.
+var anyKey = regexp.MustCompile(keyPrefix + `\w+`)
+
+// record logs a call before it has any effect. File contents never get here, and neither does the token
+// or the key of a transfer: if a command contains one, it is replaced.
 func record(req *mcp.CallToolRequest, format string, args ...any) {
 	line := fmt.Sprintf(format, args...)
 	if req != nil && req.Extra != nil {
@@ -194,7 +236,7 @@ func record(req *mcp.CallToolRequest, format string, args ...any) {
 			line = strings.ReplaceAll(line, token, "[token]")
 		}
 	}
-	log.Print(line)
+	log.Print(anyKey.ReplaceAllString(line, keyPrefix+"[hidden]"))
 }
 
 func bearer(header http.Header) string {
