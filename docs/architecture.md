@@ -89,7 +89,7 @@ Starting as root and switching users needs a few permissions from the platform;
 /                 static service links
 /health           static 200 response
 /code, /code/*    code-server
-/lab, /lab/*      JupyterLab
+/lab, /lab/*      JupyterLab, only if ENABLE_JUPYTER is true, as in full
 /mcp, /mcp/file   MCP server and its file transfers, only if it is on
 ```
 

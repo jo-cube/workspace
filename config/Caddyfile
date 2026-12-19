@@ -36,7 +36,10 @@
 			respond "OK"
 		}
 
-		@lab path /lab /lab/*
+		@lab {
+			path /lab /lab/*
+			expression `"{$ENABLE_JUPYTER:false}" == "true"`
+		}
 		handle @lab {
 			reverse_proxy unix//run/workspace-jupyter/socket {
 				header_up X-Forwarded-Proto {forwarded_proto}

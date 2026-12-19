@@ -746,6 +746,7 @@ test_code() {
   else
     fail "static dashboard responding" "$(docker logs "$cid" 2>&1)"
   fi
+  expect_status "/lab does not exist without JupyterLab" 404 "$cid" http://127.0.0.1:8080/lab
   out="$(docker exec --user dev "$cid" sh -c 'xdg-open "https://example.com/?a=1&b=2"; xdg-open "$(printf "https://example.com/\033[31m")"' 2>&1 || true)"
   if grep -qxF 'https://example.com/?a=1&b=2' <<< "$out" && ! grep -q "$(printf '\033')" <<< "$out"; then
     pass "xdg-open prints the address, but no control characters"
