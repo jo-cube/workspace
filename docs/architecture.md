@@ -49,9 +49,9 @@ s6-overlay supervises:
 - code-server, and JupyterLab in `full`
 - the [MCP server](mcp.md), if `MCP_TOKEN` is set
 
-The last three listen on Unix sockets below `/run`. Only Caddy can connect to those of
-code-server and JupyterLab, so a program of the user `agent` cannot get past Caddy, or
-answer in the place of an application that is down. On a TCP port it could do both.
+The last three listen on Unix sockets below `/run` that only Caddy can use, so a program of
+the user `agent` cannot get past Caddy, or answer in the place of a service that is down. On a
+TCP port it could do both.
 
 Each service depends on s6-overlay's `base` bundle, so legacy
 `cont-init.d/00-fix-perms` completes before any service starts. Ours also wait

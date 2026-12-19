@@ -393,9 +393,9 @@ $(docker logs "$cid" 2>&1)"
     fail "the agent cannot reach the owner's files, credentials, processes, or root" "$out"
   fi
 
-  # Each line that gets through is one way to read along or to take the place of an application.
+  # Each line that gets through is one way around Caddy or into the place of a service.
   out="$(mcp_run "$cid" "$token" '
-    for socket in /run/workspace/code-server.socket /run/workspace-jupyter/socket; do
+    for socket in /run/workspace/code-server.socket /run/workspace-jupyter/socket /run/workspace-mcp/socket; do
       curl -s -o /dev/null --max-time 2 --unix-socket "$socket" http://localhost/ && echo "REACHED: connect $socket"
       for change in unlink touch "ln -sfn /dev/null"; do $change "$socket" 2>/dev/null && echo "REACHED: $change $socket"; done
     done
@@ -403,9 +403,9 @@ $(docker logs "$cid" 2>&1)"
     echo finished')
 $(docker exec "$cid" awk 'FNR > 1 && $4 == "0A" { sub(/.*:/, "", $2); if ($2 != "1F90") print "REACHED: port " $2 }' /proc/net/tcp /proc/net/tcp6)"
   if grep -qx finished <<< "$out" && ! grep -q REACHED <<< "$out"; then
-    pass "the agent cannot reach or replace the sockets of the applications, and only port 8080 is open"
+    pass "the agent cannot reach or replace the sockets of the services, and only port 8080 is open"
   else
-    fail "the agent cannot reach or replace the sockets of the applications, and only port 8080 is open" "$out"
+    fail "the agent cannot reach or replace the sockets of the services, and only port 8080 is open" "$out"
   fi
 
   serve_as_agent "$cid" "$token" 3000 >/dev/null

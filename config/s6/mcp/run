@@ -18,9 +18,11 @@ s6-setuidgid agent sh -c 'kill -KILL -1' 2>/dev/null || result=$?
 home=/workspace/agent/.home
 tmp=/run/workspace-mcp/tmp
 
-# Root creates the socket, in a directory that agent cannot write to. So agent can stop the server, but it
-# cannot answer in its place and collect the token. The server gets only a hash of the token, as file 3.
-exec s6-ipcserver-socketbinder -a 0666 /run/workspace-mcp/socket \
+# Root creates the socket, for Caddy only, in a directory that agent cannot write to. So agent can stop the
+# server, but it cannot answer in its place and collect the token, nor send a request that names a false address
+# for the log. The server gets only a hash of the token, as file 3.
+exec s6-applyuidgid -u 0 -g "$(id -g caddy)" \
+  s6-ipcserver-socketbinder -a 0660 /run/workspace-mcp/socket \
   s6-setuidgid agent \
   env -i -C /workspace/agent \
     PATH="$home/.local/bin:$home/go/bin:$home/.cargo/bin:${WORKSPACE_IMAGE_PATH#/command:}" \
