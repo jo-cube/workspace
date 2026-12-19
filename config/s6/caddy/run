@@ -10,5 +10,13 @@ WORKSPACE_PORT_SCRIPTS=off
 [ ! -e /run/workspace/mcp-port-scripts ] || WORKSPACE_PORT_SCRIPTS=on
 export WORKSPACE_ACCESS WORKSPACE_PROXY_BIND WORKSPACE_MCP WORKSPACE_PORT_SCRIPTS
 unset PASSWORD HASHED_PASSWORD JUPYTER_TOKEN MCP_TOKEN
+
+# While Caddy was down, a program of the agent may have taken the port, to show a false login page. End them all then.
+if [ "$WORKSPACE_MCP" = on ] &&
+  cat /proc/net/tcp /proc/net/tcp6 2>/dev/null | awk '$2 ~ /:1F90$/ && $4 == "0A" { taken = 1 } END { exit !taken }'; then
+  echo "workspace: another program has taken port 8080; ending all programs of the agent" >&2
+  s6-setuidgid agent sh -c 'kill -KILL -1' 2>/dev/null
+fi
+
 export HOME=/var/lib/caddy XDG_DATA_HOME=/var/lib/caddy XDG_CONFIG_HOME=/var/lib/caddy
 exec s6-setuidgid caddy caddy run --config /etc/caddy/Caddyfile --adapter caddyfile

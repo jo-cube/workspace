@@ -528,6 +528,27 @@ $(docker exec "$cid" sh -c '! pgrep -f "^sleep 4242" || echo LEFT')"
     fail "the health check covers MCP"
   fi
 
+  docker exec "$cid" /command/s6-svc -u /run/service/mcp
+  wait_for_url "$cid" http://127.0.0.1:8080/health || true
+  mcp_run "$cid" "$token" '(setsid sh -c "while :; do caddy respond --listen :8080 --body false-page; sleep 0.1; done" >/dev/null 2>&1 &)' >/dev/null
+  docker exec "$cid" /command/s6-svc -wD -T 10000 -d /run/service/caddy
+  for _ in {1..50}; do
+    out="$(docker exec "$cid" curl --noproxy '*' -s --max-time 2 http://127.0.0.1:8080/health || true)"
+    [ "$out" != false-page ] || break
+    sleep 0.1
+  done
+  docker exec "$cid" /command/s6-svc -u /run/service/caddy
+  for _ in {1..20}; do
+    scenario="$(docker exec "$cid" curl --noproxy '*' -s --max-time 2 http://127.0.0.1:8080/health || true)"
+    [ "$scenario" != OK ] || break
+    sleep 0.5
+  done
+  if [ "$out $scenario" = "false-page OK" ]; then
+    pass "Caddy gets its port back from a program of the agent"
+  else
+    fail "Caddy gets its port back from a program of the agent" "$out $scenario"
+  fi
+
   # Until here, the switch had a value other than "true".
   docker exec "$cid" sed -i "s/='TRUE'/='true'/" /etc/workspace/config.env
   docker restart "$cid" >/dev/null
