@@ -172,7 +172,7 @@ effect. It does not bring back the removed headers.
 |---------------|---------|
 | Contents of `/home/dev`, `/cache`, `/tmp`, `/run`, `/etc/workspace`, and everything else in `/workspace` | The server locks itself and all its commands into a list of allowed paths with Landlock, a Linux kernel feature. Outside `/workspace/agent` and the [folders that you open](#open-more-folders-to-it), it can read system directories and tools (`/usr`, `/opt`, the rest of `/etc`) |
 | root | `agent` has no sudo, and programs cannot gain privileges |
-| The editor and JupyterLab | They ask for a login that the agent does not have |
+| The editor and JupyterLab | They ask for a login that the agent does not have and cannot guess, and only Caddy can connect to them |
 | Your processes and their environment, the container's variables | Another user; its commands start with a clean environment |
 | The token | The server keeps only a hash of it |
 
@@ -219,6 +219,23 @@ the kernel's.
   tasks. Review them first. Git refuses to work in the agent's repositories as
   you ("dubious ownership"), because their configuration can run commands. Keep it
   that way: do not add them to `safe.directory`. Clone them to a folder of your own.
+- **Notebooks it wrote that you open in the editor.** In a folder that you trust, their stored
+  output runs scripts with your session, which can become root. The same goes for editor
+  extensions that show HTML files with their scripts. When the editor asks, trust your
+  projects one by one, not `/workspace` as a whole. JupyterLab does not run the stored output
+  of a notebook unless you trust the notebook.
+- **Reading along in JupyterLab.** Notebook kernels publish the code that you run and its output
+  on ports inside the container, without a login. The agent can read that, but cannot run
+  anything there.
+- **Delaying a login to the editor.** The login form limits wrong tries for everyone together,
+  and the agent can use them up. Then it refuses the right password too, until a minute after
+  the agent stops. A session that is open continues.
+- **Port 8080 while Caddy is down.** The agent cannot stop Caddy. Should Caddy crash, the agent
+  can answer in its place, for example with a false login page, until Caddy starts again a few
+  seconds later and ends the agent's programs.
+- **A service that your own image adds behind Caddy on a TCP port.** While it is down, the agent
+  can answer in its place. Use a [Unix socket](architecture.md#route).
+- **Shared memory** in `/dev/shm`: only file permissions protect what is there.
 - **Emptying a file of the image that every user may write to,** with Landlock 3 or
   newer: the kernel refuses the call, but its overlay file system has already dropped the
   contents. Files in volumes and those written since the container was created are safe.

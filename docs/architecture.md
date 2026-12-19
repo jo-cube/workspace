@@ -45,7 +45,7 @@ so runtimes must never be installed there.
 
 s6-overlay supervises:
 
-- Caddy on `:8080`, the only port of ours
+- Caddy on `:8080`, the only fixed port; notebook kernels open others on the loopback
 - code-server, and JupyterLab in `full`
 - the [MCP server](mcp.md), if `MCP_TOKEN` is set
 
@@ -244,6 +244,11 @@ handle /hello {
   can reach port 8080 can use the route. The service behind it must check access
   itself, including the `Origin` of WebSocket connections. Its pages also share
   an origin with code-server and JupyterLab, so serve only content you trust.
+- **Prefer a Unix socket to a TCP port** if [MCP](mcp.md) may be on. While a service on a port
+  is down, a program of the agent can take the port and answer on the editor's address. Let the
+  startup step create a directory that only the service and Caddy can enter, such as
+  `mkdir -p -m 0710 /run/hello && chown dev:caddy /run/hello`, let the service listen on
+  `/run/hello/socket` with mode `0666`, and use `reverse_proxy unix//run/hello/socket`.
 - Caddy strips `X-Real-Ip`, `X-Scheme`, and `Forwarded` before every route. To
   tell a proxied service about HTTPS, add `header_up X-Forwarded-Proto {forwarded_proto}`
   to `reverse_proxy`; without it, Caddy sends `http`.

@@ -13,9 +13,16 @@ Your data and logins stay as they are, and most people have nothing to do. New i
 you set `MCP_TOKEN`.
 
 - **To use MCP with an older copy of our `compose.yaml` or enterprise template,** add
-  `MCP_TOKEN`, `MCP_READ_PATHS`, and `MCP_WRITE_PATHS` to the `environment` list. Without
-  that, only values in `config.env` reach the container. On macOS, also take over
-  [the volume](mcp.md#macos).
+  `MCP_TOKEN`, `MCP_READ_PATHS`, `MCP_WRITE_PATHS`, and `WORKSPACE_ALLOW_PORT_SCRIPTS` to the
+  `environment` list. Without that, only values in `config.env` reach the container. On macOS,
+  also take over [the volume](mcp.md#macos).
+- **MCP needs a longer login than you may have:** at least 20 characters in `PASSWORD` and
+  `JUPYTER_TOKEN`. While it is on, pages on [forwarded ports](mcp.md#forwarded-ports) run no
+  scripts.
+- **code-server and JupyterLab no longer listen on ports 8081 and 8888.** A script, health check,
+  or route of your own that uses them must go through Caddy: `http://127.0.0.1:8080/code/` and
+  `/lab`. `PORT=8081` is gone from the editor's terminal.
+- **`/lab` answers 404 in `code` and `platform`,** which have no JupyterLab, instead of 502.
 - **A container that cannot work now stops and says why,** for example with `--user`,
   `--cap-drop ALL`, `--init`, or a read-only `/run`. With the first two, it used to keep
   running without ever answering. See [container requirements](container-requirements.md).
