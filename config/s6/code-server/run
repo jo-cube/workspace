@@ -4,6 +4,9 @@ if [ "${ENABLE_CODE}" != "true" ]; then
   exec sleep infinity
 fi
 
+# app.env brings the image's PATH, and with it directories that dev can write to.
+caddy_group="$(id -g caddy)" || exit 1
+
 . /run/workspace/app.env
 unset JUPYTER_TOKEN MCP_TOKEN
 export HOME=/home/dev
@@ -30,7 +33,7 @@ EOF
 
 # Root creates the socket, for Caddy only. code-server must not create it by itself: after a crash, what is
 # left of the old process would delete the socket of the new one.
-exec s6-applyuidgid -u 0 -g "$(id -g caddy)" \
+exec s6-applyuidgid -u 0 -g "$caddy_group" \
   s6-ipcserver-socketbinder -a 0660 /run/workspace/code-server.socket \
   s6-setuidgid dev \
   code-server \

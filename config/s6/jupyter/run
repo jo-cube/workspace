@@ -4,6 +4,13 @@ if [ "${ENABLE_JUPYTER}" != "true" ]; then
   exec sleep infinity
 fi
 
+# Jupyter creates its socket itself. What protects it is the directory: only dev and Caddy can enter,
+# and only dev can write. Root prepares it before app.env brings the image's PATH, with directories that dev can
+# write to.
+sockets=/run/workspace-jupyter
+[ -d "$sockets" ] || mkdir -m 0710 "$sockets"
+chown dev:caddy "$sockets" || exit 1
+
 . /run/workspace/app.env
 unset PASSWORD HASHED_PASSWORD MCP_TOKEN
 export HOME=/home/dev
@@ -11,12 +18,6 @@ export HOME=/home/dev
 # Jupyter refuses host names other than localhost unless told otherwise.
 remote=False
 case "$WORKSPACE_ACCESS" in login | open) remote=True ;; esac
-
-# Jupyter creates its socket itself. What protects it is the directory: only dev and Caddy can enter,
-# and only dev can write.
-sockets=/run/workspace-jupyter
-[ -d "$sockets" ] || mkdir -m 0710 "$sockets"
-chown dev:caddy "$sockets" || exit 1
 
 cd /workspace || exit 1
 # With a socket, Jupyter opens no port. It would refuse to start if the user's own configuration named one, so
