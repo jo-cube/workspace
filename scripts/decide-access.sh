@@ -25,9 +25,17 @@ if [ -n "${WORKSPACE_CONFIG_FILE:-}" ] && [ ! -r "$config_file" ]; then
   exit 1
 fi
 if [ -r "$config_file" ]; then
+  # The services read these flags only from the container environment. Preserve unset and empty values.
+  code_set="${ENABLE_CODE+yes}"
+  jupyter_set="${ENABLE_JUPYTER+yes}"
+  env_enable_code="${ENABLE_CODE:-}"
+  env_enable_jupyter="${ENABLE_JUPYTER:-}"
   set -a
   . "$config_file"
   set +a
+  unset ENABLE_CODE ENABLE_JUPYTER
+  [ -z "$code_set" ] || export ENABLE_CODE="$env_enable_code"
+  [ -z "$jupyter_set" ] || export ENABLE_JUPYTER="$env_enable_jupyter"
 fi
 set -eu
 

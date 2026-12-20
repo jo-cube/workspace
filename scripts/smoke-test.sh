@@ -568,10 +568,15 @@ $(docker exec "$cid" sh -c '! pgrep -f "^sleep 4242" || echo LEFT')"
     case "$scenario" in
       login) set -- -e "MCP_TOKEN=$token" -e WORKSPACE_ALLOW_NO_AUTH=true ;;
       token) set -- -e MCP_TOKEN=short -e PASSWORD=mcp-password-0123456789 ;;
-      password) set -- -e "MCP_TOKEN=$token" -e PASSWORD=only-19-characters- -e JUPYTER_TOKEN=mcp-password-0123456789 ;;
+      password) set -- -e "MCP_TOKEN=$token" -e JUPYTER_TOKEN=mcp-password-0123456789 ;;
       characters) set -- -e "MCP_TOKEN=$token\"" -e PASSWORD=mcp-password-0123456789 ;;
     esac
-    cid="$(docker run -d --label "$SMOKE_LABEL" "$@" "$img")"
+    cid="$(docker create --label "$SMOKE_LABEL" "$@" "$img")"
+    if [ "$scenario" = password ]; then
+      printf '%s\n' ENABLE_CODE=false PASSWORD=only-19-characters- > "$SMOKE_DIR/mcp-config/config.env"
+      docker cp "$SMOKE_DIR/mcp-config" "$cid:/etc/workspace"
+    fi
+    docker start "$cid" >/dev/null
     wait_for_url "$cid" http://127.0.0.1:8080/health || true
     out="$(docker logs "$cid" 2>&1)"
     if grep -qi "workspace: MCP is off: .*$scenario" <<< "$out"; then
@@ -602,7 +607,7 @@ test_jupyter_auth() {
       file) set -- JUPYTER_TOKEN=; expected=file-token ;;
       environment) set -- JUPYTER_TOKEN=env-token; expected=env-token; rejected=file-token ;;
       password) expected="it's \"quoted\""; set -- "PASSWORD=$expected"; : > "$SMOKE_DIR/jupyter.env" ;;
-      hash) set -- "HASHED_PASSWORD=$env_hash"; : > "$SMOKE_DIR/jupyter.env" ;;
+      hash) set -- "HASHED_PASSWORD=$env_hash"; echo ENABLE_JUPYTER=false > "$SMOKE_DIR/jupyter.env" ;;
     esac
     cid="$(docker create --label "$SMOKE_LABEL" \
       --mount "type=volume,src=${SMOKE_HOME_VOLUME},dst=/home/dev" \

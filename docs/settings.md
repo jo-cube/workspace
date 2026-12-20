@@ -95,9 +95,7 @@ flags from `.env` into the container. Only the exact value `true` enables an `EN
 | `ENABLE_JUPYTER` | `true` in `full`, `false` elsewhere | Runs, routes and probes JupyterLab. Enabling it cannot install JupyterLab in a smaller image |
 | `CS_DISABLE_PROXY` | Unset | Set to `1` to [disable code-server's port previews](https://coder.com/docs/code-server/FAQ), including [browser login callbacks](tools.md#logins-that-open-a-browser) through those paths |
 
-Keep `ENABLE_CODE` and `ENABLE_JUPYTER` out of `config.env`. Values
-there can affect the MCP login checks without changing which services
-actually run.
+Startup ignores `ENABLE_CODE` and `ENABLE_JUPYTER` in `config.env`.
 
 Other assignments in `config.env` go to the browser applications. They
 don't configure Caddy, Docker health checks or `just exec`. Startup
