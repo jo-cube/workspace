@@ -1,125 +1,138 @@
 # Connect a client to the workspace
 
-How to connect an agent on your laptop to [MCP](mcp.md) in the workspace. You need the
-address, `https://<workspace>/mcp` (with `just start`, `http://localhost:8080/mcp`), and the
-value of `MCP_TOKEN`.
+[Switch on MCP](mcp.md#switch-it-on-and-off), then choose
+[Claude Code](#claude-code), [Codex](#codex), [Antigravity](#antigravity),
+[OpenCode](#opencode) or [Pi](#pi). Run the commands on your laptop.
 
-## Keep the token out of files
+## Set the address and token
 
-Most clients read the token from an environment variable, `WORKSPACE_MCP_TOKEN` in the
-examples. Set it in the shell that starts the client. On macOS, the keychain can hold the
-token:
+For the local example, use the same terminal as setup. It already has
+`WORKSPACE_MCP_TOKEN`. Set the address there too.
 
 ```bash
-security add-generic-password -s workspace-mcp -a "$USER" -w     # once; asks for the token
-export WORKSPACE_MCP_TOKEN="$(security find-generic-password -s workspace-mcp -w)"
+MCP_URL=http://127.0.0.1:8080/mcp
 ```
 
-The second line can go into `~/.zshrc`. On Linux, `secret-tool` does the same. Applications
-started from the Dock or a menu do not see such variables; start them from that shell.
+If you chose another local port, change 8080 above. For a server, set
+`MCP_URL` to its HTTPS address ending in `/mcp`. The client sends
+`Authorization: Bearer <token>` with every request. Export the value of
+`MCP_TOKEN` as `WORKSPACE_MCP_TOKEN` in the shell that starts your client.
+Keep it out of project files and chat. On macOS you can save it in Keychain.
 
-The examples call the server `my-workspace` and configure it for your user, not for a project,
-so nothing ends up in a repository.
+```bash
+security add-generic-password -s workspace-mcp -a "$USER" -w
+export WORKSPACE_MCP_TOKEN="$(security find-generic-password -s workspace-mcp -a "$USER" -w)"
+```
 
-## Allow the tools, and the laptop's shell
+The first command asks for the token once. Run the second in new shells
+or put it in `~/.zshrc`. On Linux you can use `secret-tool`. A desktop app
+started from a menu may miss the variable. Start it from the shell instead.
 
-Each section shows how to allow all tools of the workspace without a question each time. They
-can only do what [the agent](mcp.md#what-it-cannot-reach) can.
+## Decide what to allow
 
-Each section also shows how to switch off the client's own shell, so that its commands run only
-in the workspace. The client's other tools, such as those that edit files on the laptop, stay
-on. [Moving files](mcp.md#move-files) needs the laptop's shell with `curl`; without it, let
-the client ask before each shell command, which is the usual default, or run the command
-yourself.
+The examples register `my-workspace` for your user. Start in a private
+folder outside any project. Check the connection before changing
+permissions. Automatic approval is optional and lets the
+client run arbitrary commands as [the agent](mcp.md#what-is-not-prevented).
+Disabling the client's shell leaves other local tools, such as file
+editors, available. Review [transfer commands](mcp-tools.md#move-files)
+and run them yourself if the client can't run local `curl`.
 
 ## Claude Code
 
 ```bash
-claude mcp add --scope user --transport http my-workspace https://<workspace>/mcp \
+claude mcp add --scope user --transport http my-workspace "$MCP_URL" \
   --header 'Authorization: Bearer ${WORKSPACE_MCP_TOKEN}'
 ```
 
-The single quotes matter: they keep the variable's name, not its value, in the configuration.
+Single quotes keep the variable name in the configuration without expanding it.
 The name `workspace` is reserved in Claude Code.
 
-- **Check:** `claude mcp list` says `Connected`.
-- **Allow:** add `"mcp__my-workspace__*"` to `permissions.allow` in `~/.claude/settings.json`, or
+- **Check** `claude mcp list` for `Connected`.
+- **To allow calls**, add `"mcp__my-workspace__*"` to `permissions.allow` in `~/.claude/settings.json`, or
   start with `claude --allowedTools 'mcp__my-workspace__*'`.
-- **No laptop shell:** `claude --disallowedTools Bash`.
+- **To disable the shell**, use `claude --disallowedTools Bash`.
 
 ## Codex
 
 ```bash
-codex mcp add my-workspace --url https://<workspace>/mcp --bearer-token-env-var WORKSPACE_MCP_TOKEN
+codex mcp add my-workspace --url "$MCP_URL" --bearer-token-env-var WORKSPACE_MCP_TOKEN
 ```
 
-- **Check:** `/mcp` in a session lists the tools. `codex mcp list` shows only the configuration.
-- **Allow:** in `~/.codex/config.toml`, add a line to the server's section:
+- **Check** `/mcp` in a session for the tool list. `codex mcp list` shows only the configuration.
+- **To allow calls**, edit `~/.codex/config.toml` under `[mcp_servers.my-workspace]`. Add this line.
 
   ```toml
-  [mcp_servers.my-workspace]
   default_tools_approval_mode = "approve"
   ```
 
-- **No laptop shell:** `codex --disable shell_tool`.
+- **To disable the shell**, use `codex --disable shell_tool`.
 
 ## Antigravity
 
 Antigravity does not fill in variables in headers, so the token itself is in
-`~/.gemini/config/mcp_config.json`, which only you can read. Do not use the `.agents` folder of
+`~/.gemini/config/mcp_config.json`. Restrict that file to your user. The
+expanded header can also be visible to local processes. Avoid the `.agents` folder of
 a project for it. The app, the command line, and the IDE share the file.
 
 ```bash
-agy mcp add --header "Authorization: Bearer $WORKSPACE_MCP_TOKEN" my-workspace https://<workspace>/mcp
+agy mcp add --header "Authorization: Bearer $WORKSPACE_MCP_TOKEN" my-workspace "$MCP_URL"
 ```
 
-- **Check:** `/mcp` in a session says `connected`. `agy mcp list` shows only the configuration.
-- **Allow:** in `~/.gemini/antigravity-cli/settings.json` for the command line, or in the
-  permission settings of the app:
+- **Check** `/mcp` in a session for `connected`. `agy mcp list` shows only the configuration.
+- **To allow calls**, edit `~/.gemini/antigravity-cli/settings.json` for the command line, or change the
+  permission settings of the app. Merge the following rule.
 
   ```json
   { "permissions": { "allow": ["mcp(my-workspace/*)"] } }
   ```
 
-- **No laptop shell:** add `"deny": ["command(*)"]` beside `allow`.
+- **To block shell commands**, add `"deny": ["command(*)"]` beside `allow`.
 
 ## OpenCode
 
 ```bash
-opencode mcp add my-workspace --global --url https://<workspace>/mcp \
+opencode mcp add my-workspace --global --url "$MCP_URL" \
   --header 'Authorization=Bearer {env:WORKSPACE_MCP_TOKEN}'
 ```
 
-- **Check:** `opencode mcp list`.
-- **Allow:** in `~/.config/opencode/opencode.json`; the last matching rule wins:
+- **Check** with `opencode mcp list`.
+- **To allow calls**, edit `~/.config/opencode/opencode.json`. The last matching rule wins. Merge this rule.
 
   ```json
   { "permissions": [{ "action": "my-workspace_*", "resource": "*", "effect": "allow" }] }
   ```
 
-- **No laptop shell:** add the rule `{ "action": "shell", "resource": "*", "effect": "deny" }`.
+- **To block shell commands**, add the rule `{ "action": "shell", "resource": "*", "effect": "deny" }`.
 
-These are the names of OpenCode 2; version 1 uses others.
+These are the names of OpenCode 2. Version 1 uses others.
 
 ## Pi
 
 ```bash
-pi mcp add my-workspace --url https://<workspace>/mcp --bearer-token-env-var WORKSPACE_MCP_TOKEN
+pi mcp add my-workspace --url "$MCP_URL" --bearer-token-env-var WORKSPACE_MCP_TOKEN
 ```
 
-- **Check:** `pi mcp list` connects and lists the tools.
-- **Allow:** nothing to do; Pi does not ask before tool calls, neither in the workspace nor on the
-  laptop.
-- **No laptop shell:** `pi --exclude-tools bash`.
+- **Check** the tools with `pi mcp list`.
+- **Check local permissions first.** Pi can run tools without asking, including on the laptop.
+- **To disable the shell**, use `pi --exclude-tools bash`.
 
 Pi reaches the tools through scripts by default. To offer them to the model directly, add
 `"exposure": "direct"` to the server in `~/.pi/agent/mcp.json`.
 
 ## If it does not connect
 
-| Answer | Reason |
-|--------|--------|
-| 401 | The token is missing or wrong, often because the variable is not set where the client started, or because a proxy removes the `Authorization` header |
-| 403 | The workspace has no login and you used another name than `localhost`, or a proxy in front refuses the request |
-| 404 | MCP is off. The container log [says why](mcp.md#switch-it-on-and-off) |
-| A login page or a redirect | A proxy in front wants a browser login, which these clients cannot give |
+Start with the [server's startup log](mcp.md#switch-it-on-and-off). Check
+the [one-port proxy setup](container-requirements.md#one-http-port) for a
+remote workspace.
+
+| Symptom | What to check |
+| --- | --- |
+| 401 on `/mcp` | Check the token in the client shell and the proxy's `Authorization` forwarding |
+| 401 on `/mcp/file` | The transfer key may have expired or been used. Ask for a new command |
+| 403 | Check the `Origin` host and port against `Host`. Cross-site POSTs and browser file transfers are refused. Check any outer proxy too |
+| 404 | Verify the exact path (no trailing slash), [image version](images.md#which-tag) and whether MCP is on |
+| 429 | Too many bad tokens. Check your token. A correct one still works |
+| Login page or redirect | A browser login in front of MCP blocks the client |
+| Wrong host or `http` in a transfer command | Fix [proxy headers](container-requirements.md#one-http-port) before sending a key |
+| 413 or interrupted upload | Check the [upload limit](mcp-tools.md#move-files) and proxy size and time limits. Split large files on the laptop (for example, `split -b 500m` with the file name), upload each part, then join them in order with `cat` |

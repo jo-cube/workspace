@@ -1,106 +1,42 @@
-# Images
+# Choose an image
 
-## Supported images
+Choose a [flavor](../README.md#workspace) by what you need to run.
+Check the [tools and compatibility notes](tools.md) for individual programs.
+The [Docker example](../README.md#try-it-on-your-laptop) needs no checkout.
 
-| Use case | Image |
-|----------|-------|
-| Browser IDE and core tools | `code` |
-| Multi-language and platform development | `platform` |
-| Notebooks, debugging, and security work | `full` |
+## Which tag?
 
-### code
+Use `ghcr.io/jo-cube/workspace:<flavor>-<tag>`. For example, `code-latest`
+follows stable releases. `platform-2` follows stable 2.x releases. A full
+version selects one release. Omit the leading `v` of the Git tag.
+The bare `latest` tag selects `full`.
 
-Includes:
-
-- Ubuntu 26.04 LTS
-- Non-root `dev` user with sudo
-- Core shell, editor, Git, network, and productivity tools
-- Caddy reverse proxy and s6-overlay
-- code-server at `/code/`
-
-### platform
-
-Everything in `code` plus:
-
-- Python 3.15 via uv
-- Java 25 (Temurin), Kotlin, and Gradle via SDKMAN
-- Go 1.27
-- Rust stable
-- Node.js 26
-- Kubernetes tools: kubectl, Helm, k9s, stern, kubectx, kubens
-- HTTP/gRPC/WebSocket clients: curl, xh, grpcurl, websocat, and oha and ganda for load
-  tests and many requests in parallel
-- PostgreSQL, Redis, DuckDB, Kafka, S3, and RocksDB clients
-- Git and stream-processing helpers
-
-### full
-
-Everything in `platform` plus:
-
-- JupyterLab at `/lab`
-- Python, Bash, Rust, Go, and Kotlin kernels
-- gdb, strace, ltrace, valgrind, tcpdump
-- Trivy and Gitleaks
-- hyperfine and sqlite3
-
-## Image selection
-
-Runtime image names are `ghcr.io/jo-cube/workspace:<flavor>-<tag>`, for example
-`code-latest` or `full-1.3.0`. `TAG` defaults to `latest`. Local builds and
-published releases use the same naming scheme.
-
-To run a specific release, put your selection in `.env`:
-
-```dotenv
-FLAVOR=platform
-TAG=1.3.0
-REGISTRY=ghcr.io/jo-cube
-```
+**MCP needs the changes for 2.1.0.** The 2.0.0 images have no MCP server.
+Pre-releases have their own tags and never update `latest`. If the stable
+image doesn't have a feature on this branch, [build the checkout](../CONTRIBUTING.md#build)
+or use a matching release. Check the version of the running example with
 
 ```bash
-just start
+docker inspect -f '{{index .Config.Labels "org.opencontainers.image.version"}}' my-workspace
 ```
 
-`just start` uses the local image if present, otherwise downloads it. It never
-builds: `just build` builds the image from this checkout, and `just up` builds and
-starts it. `just pull` downloads the image even if it is present, which refreshes
-a moving tag and replaces a local build of the same name.
-An explicit flavor argument overrides `FLAVOR`; exported variables override
-`.env`. Direct Bake invocations use exported variables, so use `just build`
-when you want `.env` selection applied.
+A local build normally prints `dev`. For upgrades, including what changes for
+older configurations, see [Upgrading](upgrading.md).
 
 ## Verify an image
 
-Releases from `v2.0.0` on carry signed provenance. This command checks that an
-image was published by this repository's release workflow:
+From v2.0.0 on, the release workflow signs a record of how each image was
+built. With the [GitHub CLI](https://cli.github.com) signed in, check that
+the workflow published the image you plan to use. For example, to check the
+base of the enterprise template, run
 
 ```bash
-gh attestation verify oci://ghcr.io/jo-cube/workspace:full-2.0.0 \
+gh attestation verify oci://ghcr.io/jo-cube/workspace:platform-latest \
   --repo jo-cube/workspace \
   --signer-workflow jo-cube/workspace/.github/workflows/release-images.yml
 ```
 
-It needs the [GitHub CLI](https://cli.github.com), logged in to any account, and
-fails if the image has no valid signature. Tags can move: to run exactly what you
-checked, use the digest that the command prints, as
-`ghcr.io/jo-cube/workspace@sha256:…`.
-
-## Internal build layers
-
-The Bake graph uses `base-core`, `code-core`, `polyglot-core`,
-`platform-core`, and `full-core` to preserve expensive build cache. These are
-implementation details and are not published or supported as runtime images.
-
-## Build and run
-
-```bash
-just build code
-just build platform
-just build full
-just build-all
-
-just up platform   # build and start
-```
-
-Add another supported image only when it serves a distinct user group and can
-be included in CI, smoke tests, releases, and documentation.
+Look for successful verification and a `sha256:…` digest. Stop if verification
+fails. Even a version tag can move. To run exactly what you verified, use
+`ghcr.io/jo-cube/workspace@sha256:…` with that digest in place of the tagged
+image. See [how releases are published](releasing.md).
