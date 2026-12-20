@@ -1,7 +1,7 @@
 # Files added to the image
 
 This directory mirrors `/`. Everything here except this README is copied into the
-image, owned by root and executable:
+image, owned by root and executable. Use these paths relative to `rootfs/`.
 
 | To add | Create |
 |--------|--------|
@@ -15,7 +15,7 @@ image, owned by root and executable:
 explains each hook, with a complete example. Startup steps, services, routes, and
 health checks need a base image of `2.0.0` or later.
 
-If MCP may be on, let a service behind a route listen on a Unix socket, not on a TCP port: the
+If MCP may be on, let a service behind a route listen on a Unix socket. The
 agent can take the port while the service is down.
 [Route](https://github.com/jo-cube/workspace/blob/main/docs/architecture.md#route) shows how.
 

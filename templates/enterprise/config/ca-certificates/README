@@ -1,9 +1,5 @@
-# Place enterprise CA certificate files (.crt) in this directory.
-# They will be added to the system trust store during image build.
-#
-# Example:
-#   root-ca.crt
-#   issuing-ca.crt
-#
-# Do NOT commit real certificates to version control.
-# Use CI/CD secrets or a secure artifact store to inject them at build time.
+Place public CA certificates here, one per .crt file.
+Never include private keys. Keep real certificates out of Git.
+Supply them before the build, then rebuild to update system trust.
+
+See ../../docs/configuration.md under CA certificates.

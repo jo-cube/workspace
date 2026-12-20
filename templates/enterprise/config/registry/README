@@ -1,23 +1,13 @@
-# Enterprise package registry configuration.
-# These files are copied to /etc/enterprise/registry/ and the same host
-# directory is mounted there by compose for local overrides.
-# Commit the real files: CI builds from a clean checkout.
-# Never write a token into them; they end up in Git and in the image.
+Copy only the examples you need. Drop the .example suffix, replace the
+sample endpoints and commit the active files. Never include tokens.
+These files go into both Git and the image under /etc/enterprise/registry/.
 
-# Typical files to copy from examples:
-# - .npmrc.example -> .npmrc
-# - pip.conf.example -> pip.conf
-# - maven-settings.xml.example -> maven-settings.xml
-# - gradle-init.gradle.example -> gradle-init.gradle
-# - cargo-config.toml.example -> cargo-config.toml
-# - go.env.example -> go.env
+See ../../docs/configuration.md under Package registries for pip, npm and
+secret mounts. Other clients also need to know where to look.
 
-# Point tools at these files with environment variables in compose or CI:
-# PIP_CONFIG_FILE=/etc/enterprise/registry/pip.conf
-# NPM_CONFIG_USERCONFIG=/etc/enterprise/registry/.npmrc
-# mvn -s /etc/enterprise/registry/maven-settings.xml ...
-# GRADLE_USER_HOME=/cache/gradle plus init script copied into /cache/gradle/init.d/
-# CARGO_HOME=/opt/rust/cargo plus config copied to /opt/rust/cargo/config.toml
-# GOENV=/etc/enterprise/registry/go.env
-#
-# Docker registry mirrors and auth belong on the host Docker daemon or CI runner.
+- Go uses GOENV=/etc/enterprise/registry/go.env.
+- If you install Maven, pass -s /etc/enterprise/registry/maven-settings.xml.
+- Copy or mount gradle-init.gradle at /cache/gradle/init.d/enterprise.gradle.
+- Copy or mount cargo-config.toml at /opt/rust/cargo/config.toml.
+
+Those locations assume the default tool settings for the editor user.

@@ -1,62 +1,37 @@
-# Architecture
+# What goes into the image
 
-## Overlay model
+The [Dockerfile](../Dockerfile) starts with a workspace image. Build the
+overlay once for deployment. The [Compose launcher](../compose.yaml) also
+mounts local files, so a change that works on a laptop may still need
+a rebuild before it reaches users.
 
-The enterprise overlay does not build from scratch. It layers enterprise-specific configuration on top of a generic workspace image:
+| Input | In the built image | With local Compose |
+| --- | --- | --- |
+| [CA certificates](configuration.md#ca-certificates) | Added to system trust | Rebuild to change trust |
+| [Git defaults](configuration.md#git) | `/etc/gitconfig` | Rebuild to change system settings |
+| [Proxy](configuration.md#proxy) | `/etc/enterprise/proxy.env` and shell startup hooks | Reads the local file for the environment and mounts it over the image copy |
+| [Registry files](configuration.md#package-registries) | `/etc/enterprise/registry/` | Local files hide the built copies |
+| [Tools and services](../rootfs/README.md) | `rootfs/` copied to `/` | Rebuild after changes |
+| [App settings and secrets](configuration.md#workspace-authentication) | Excluded from build | `runtime-config/` and `secrets/` mounted read-only at `/etc/workspace` and `/secrets` |
 
-```
-ghcr.io/jo-cube/workspace:platform-latest   (generic base)
-└── enterprise overlay
-    ├── CA certificates
-    ├── proxy configuration
-    ├── Git enterprise defaults
-    ├── registry configuration
-    └── rootfs/: tools, startup steps, services, routes, health checks
-```
+The whole `config/` tree is mounted read-only at `/etc/enterprise`.
+Keep credentials out of it. A read-only mount prevents writes, but
+anyone with read access can still copy the contents.
 
-## Build-time vs runtime configuration
+Use `/etc` for managed defaults. An existing home volume keeps the user's
+files and hides changes made under `/home/dev` in a later image.
 
-| Concern | When applied | How |
-|---------|-------------|-----|
-| CA certificates | Build time | `config/ca-certificates/` + `update-ca-certificates` |
-| Git defaults | Build time | COPY to /etc/gitconfig |
-| Proxy settings | Build and runtime | build args, compose env file, /etc/profile.d |
-| Registry config | Build and runtime | `config/registry/`, copied to `/etc/enterprise/registry/` and mounted there by Compose |
-| Files in `rootfs/` | Build time | COPY to the same path |
-| Registry credentials | Runtime | environment, Docker credentials, or /secrets/ |
-| App authentication | Runtime | `/etc/workspace/config.env` read-only mount |
-| Secrets | Runtime | /secrets/ read-only mount |
+## Build in CI
 
-## Security
+Have the runner sign in to the destination registry. Set `REGISTRY` and
+`TAG` in the job and supply the public CA certificate as a file named
+by `CI_TRUST_BUNDLE`. With just installed, the build step can use
 
-- No secrets baked into images
-- Non-secret CA, proxy, Git, and registry defaults are baked into the overlay
-- Proxy URLs use placeholders in version control
-- Secrets are mounted read-only at `/secrets/`
-- App credentials are mounted read-only at `/etc/workspace/`, not baked
-- Registry credentials should come from environment or secret mounts
-- Compose publishes to host loopback unless the operator opts into another bind address
-- Without a credential, the port is closed to other machines ([startup rule](https://github.com/jo-cube/workspace/blob/main/docs/architecture.md#startup-rule))
-
-The inherited `/home/dev` volume is user state. Image dotfiles seed it once;
-managed enterprise defaults belong under `/etc` so image updates can apply them.
-
-## Extending
-
-Drop tools, startup steps, services, browser routes, and health checks into
-[`rootfs/`](../rootfs/README.md), then rebuild. The build fails if a route file has an
-error. Install packages with the smallest practical Dockerfile step.
-
-## CI/CD pattern
-
-```yaml
-# Example CI build
-steps:
-  - name: Build enterprise overlay
-    run: |
-      install -m 0644 "$CI_TRUST_BUNDLE" config/ca-certificates/root-ca.crt
-      REGISTRY=registry.internal.example.com/workspace \
-        docker buildx bake enterprise --push
+```bash
+install -m 0644 "$CI_TRUST_BUNDLE" config/ca-certificates/root-ca.crt
+just push
 ```
 
-Compose is only the local runtime launcher. Use `just start` to build only when the local image is missing, or `just up` to rebuild explicitly.
+Check the pushed tag in the registry. The build runs Caddy validation
+so a broken route can fail before publication. Supply runtime secrets
+separately when [deploying](configuration.md#platform-requirements).
