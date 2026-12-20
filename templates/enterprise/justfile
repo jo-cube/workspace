@@ -67,6 +67,6 @@ push:
     docker buildx bake enterprise --push
 
 # Reset runtime data, keep workspace files and build cache
-[confirm("Delete this workspace's container and its home and cache volumes? [y/N]")]
+[confirm("Delete this workspace's container and volumes (home, cache, and agent if configured)? [y/N]")]
 reset:
     docker compose down -v
