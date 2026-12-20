@@ -4,8 +4,15 @@ if [ "${ENABLE_JUPYTER}" != "true" ]; then
   exec sleep infinity
 fi
 
+# Jupyter creates its socket itself. What protects it is the directory: only dev and Caddy can enter,
+# and only dev can write. Root prepares it before app.env brings the image's PATH, with directories that dev can
+# write to.
+sockets=/run/workspace-jupyter
+[ -d "$sockets" ] || mkdir -m 0710 "$sockets"
+chown dev:caddy "$sockets" || exit 1
+
 . /run/workspace/app.env
-unset PASSWORD HASHED_PASSWORD
+unset PASSWORD HASHED_PASSWORD MCP_TOKEN
 export HOME=/home/dev
 
 # Jupyter refuses host names other than localhost unless told otherwise.
@@ -13,6 +20,8 @@ remote=False
 case "$WORKSPACE_ACCESS" in login | open) remote=True ;; esac
 
 cd /workspace || exit 1
+# With a socket, Jupyter opens no port. It would refuse to start if the user's own configuration named one, so
+# the default, 8888, overrides that.
 # The token becomes an argument only inside the process: that keeps it out of the process list, and
 # unlike the variable alone, an argument wins over a token in the user's own Jupyter configuration.
 exec s6-setuidgid dev \
@@ -24,8 +33,9 @@ token = os.environ.pop("JUPYTER_TOKEN")
 # Jupyter strips one pair of quotes and would otherwise expand a leading "~".
 sys.argv.append("--IdentityProvider.token=" + (token and "\"%s\"" % token))
 sys.exit(main())' \
-    --ip=127.0.0.1 \
-    --port=8888 \
+    --ServerApp.sock="$sockets/socket" \
+    --ServerApp.port=8888 \
+    --ServerApp.sock_mode=0666 \
     --no-browser \
     --ServerApp.base_url=/lab \
     --ServerApp.allow_remote_access="$remote" \

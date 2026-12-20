@@ -32,22 +32,57 @@
 
 		handle /health {
 			header Content-Type text/plain
+			header Cache-Control no-store
 			respond "OK"
 		}
 
-		@lab path /lab /lab/*
+		@lab {
+			path /lab /lab/*
+			expression `"{$ENABLE_JUPYTER:false}" == "true"`
+		}
 		handle @lab {
-			reverse_proxy 127.0.0.1:8888 {
+			reverse_proxy unix//run/workspace-jupyter/socket {
 				header_up X-Forwarded-Proto {forwarded_proto}
 			}
 		}
 
 		handle /code {
-			redir * /code/ 302
+			redir * /code/{?query} 302
 		}
 
 		handle_path /code/* {
-			reverse_proxy 127.0.0.1:8081 {
+			# Under /code/proxy/<port>/ and /code/absproxy/<port>/, any program in the container answers on the
+			# editor's address, and while MCP is on, that can be one of the agent. "sandbox" makes the browser treat
+			# such a page as a foreign one without scripts and forms; a second policy can only forbid more. The
+			# removed headers act on the whole address or ask for a login in its name. The pattern covers more
+			# than code-server forwards, however the path is spelled. WORKSPACE_ALLOW_PORT_SCRIPTS=true lifts
+			# all of it: a script on the editor's address can do more than these headers.
+			@ports expression `"{$WORKSPACE_MCP:off}" == "on" && "{$WORKSPACE_PORT_SCRIPTS:off}" != "on" && {http.request.uri.path}.matches("(?i)/(abs)?proxy")`
+			header @ports {
+				+Content-Security-Policy sandbox
+				-Set-Cookie
+				-Clear-Site-Data
+				-Service-Worker-Allowed
+				-Strict-Transport-Security
+				-Alt-Svc
+				-NEL
+				-Report-To
+				-Reporting-Endpoints
+				-WWW-Authenticate
+				defer
+			}
+			reverse_proxy unix//run/workspace/code-server.socket {
+				header_up X-Forwarded-Proto {forwarded_proto}
+			}
+		}
+
+		# The MCP server asks for its own token, or for the one-time key of a file.
+		@mcp {
+			path /mcp /mcp/file
+			expression `"{$WORKSPACE_MCP:off}" == "on"`
+		}
+		handle @mcp {
+			reverse_proxy unix//run/workspace-mcp/socket {
 				header_up X-Forwarded-Proto {forwarded_proto}
 			}
 		}

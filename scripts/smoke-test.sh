@@ -150,6 +150,35 @@ check_code_login() {
   ' sh "$password" "$rejected"
 }
 
+test_requirements() {
+  local img="$1" name option reason cid log
+  header "Testing: container requirements"
+  while read -r name option reason; do
+    cid="$(docker run -d --label "$SMOKE_LABEL" "$option" "$img")"
+    for _ in {1..10}; do
+      [ "$(docker inspect -f '{{.State.Status}}' "$cid")" != exited ] || break
+      sleep 1
+    done
+    log="$(docker logs "$cid" 2>&1)"
+    if [ "$(docker inspect -f '{{.State.Status}} {{.State.ExitCode}}' "$cid")" = "exited 1" ] &&
+      grep -qF "$reason" <<< "${log%%$'\n'*}" && grep -qF docs/container-requirements.md <<< "$log"; then
+      pass "$name: the container stops and says why"
+    else
+      fail "$name: the container stops and says why" "$log"
+    fi
+    docker rm -f "$cid" >/dev/null
+  done <<'EOF'
+non-root --user=12345:0 must start as root
+read-only --read-only /run is read-only
+foreign-init --init another init is process 1
+EOF
+  if log="$(docker run --rm --label "$SMOKE_LABEL" --user dev "$img" true 2>&1)"; then
+    pass "non-root: a one-off command still runs"
+  else
+    fail "non-root: a one-off command still runs" "$log"
+  fi
+}
+
 test_code_auth() {
   local img="$1" file_hash env_hash scenario credential expected rejected cid
   header "Testing: code credential precedence"
@@ -220,7 +249,7 @@ test_access() {
   localhost="$(docker run -d --label "$SMOKE_LABEL" -e WORKSPACE_BIND_ADDRESS=127.0.0.1 "$img")"
   open="$(docker run -d --label "$SMOKE_LABEL" -e WORKSPACE_ALLOW_NO_AUTH=true "$img")"
   for cid in "$localhost" "$open"; do
-    wait_for_url "$cid" http://127.0.0.1:8081/healthz && wait_for_url "$cid" http://127.0.0.1:8080/health ||
+    wait_for_url "$cid" http://127.0.0.1:8080/code/healthz ||
       fail "workspace without a login starts" "$(docker logs "$cid" 2>&1)"
   done
 
@@ -247,16 +276,318 @@ test_access() {
       -H 'Host: rebound.example.com:8080' "http://127.0.0.1:8080$path"
   done
   expect_status "cross-site change is refused" 403 "$localhost" \
-    -X POST -H 'Sec-Fetch-Site: cross-site' http://127.0.0.1:8080/code/proxy/8081/healthz
+    -X POST -H 'Sec-Fetch-Site: cross-site' http://127.0.0.1:8080/code/healthz
   expect_status "cross-site navigation is allowed" 200 "$localhost" \
     -H 'Sec-Fetch-Site: cross-site' 'http://127.0.0.1:8080/code/?folder=/workspace'
-  if [ "$(docker exec "$localhost" curl --noproxy '*' -s -o /dev/null -w '%{http_code} %{redirect_url}' \
-    --max-time 5 http://127.0.0.1:8080/code)" = "302 http://127.0.0.1:8080/code/" ]; then
-    pass "/code redirects to /code/"
-  else
-    fail "/code redirects to /code/"
-  fi
+  for path in '' '?folder=/workspace&next=//other.example.com/{env.HOME}'; do
+    log="$(docker exec "$localhost" curl --noproxy '*' -gs -o /dev/null -w '%{http_code} %{redirect_url}' \
+      --max-time 5 "http://127.0.0.1:8080/code$path")"
+    if [ "$log" = "302 http://127.0.0.1:8080/code/$path" ]; then
+      pass "/code$path redirects to /code/$path"
+    else
+      fail "/code$path redirects to /code/$path" "$log"
+    fi
+  done
   docker rm -f "$localhost" "$open" >/dev/null
+}
+
+# Call a tool as an MCP client would, and print the reply. The last arguments are for jq and give those of the tool.
+mcp_call() {
+  docker exec "$1" sh -euc '
+    token="$1" tool="$2"
+    shift 2
+    jq -n --arg tool "$tool" "$@" "{jsonrpc: \"2.0\", id: 1, method: \"tools/call\",
+        params: {name: \$tool, arguments: (\$ARGS.named | del(.tool))}}" |
+      curl --noproxy "*" -sS --max-time 60 -H "Authorization: Bearer $token" -H "Content-Type: application/json" \
+        -H "Accept: application/json, text/event-stream" --data-binary @- http://127.0.0.1:8080/mcp |
+      jq -r ".result.content[0].text"
+  ' sh "${@:2}" 2>&1
+}
+
+mcp_run() {
+  mcp_call "$1" "$2" run --arg command "$3" --argjson wait_seconds 50
+}
+
+# Start a web server as the agent that answers every request with a script and with headers that could harm the owner.
+serve_as_agent() {
+  mcp_run "$1" "$2" "(setsid caddy respond --listen 127.0.0.1:$3 --header 'Content-Type: text/html' \
+    --header 'Content-Security-Policy: sandbox allow-scripts allow-same-origin' --header 'Set-Cookie: code-server-session=x; Path=/' \
+    --header 'Clear-Site-Data: \"cookies\"' --body '<script>from-the-job</script>' >/dev/null 2>&1 &)
+    for _ in \$(seq 50); do ! curl -s -o /dev/null http://127.0.0.1:$3 || break; sleep 0.1; done"
+}
+
+# Request a path as the owner, who is logged in to the editor. Prints the headers and the body.
+request_as_owner() {
+  docker exec "$1" sh -c '
+    [ -e /tmp/owner.cookies ] || curl --noproxy "*" -fsS -o /dev/null --max-time 10 -c /tmp/owner.cookies \
+      --data-urlencode "password=$2" --data-urlencode base=/code http://127.0.0.1:8080/code/login
+    curl --noproxy "*" -sS --max-time 10 --path-as-is -i -b /tmp/owner.cookies "http://127.0.0.1:8080$1" | tr -d "\r"
+  ' sh "$2" mcp-password-0123456789 2>&1
+}
+
+test_mcp() {
+  local img="$1" token=smoke-mcp-token+0123456789/abcdef= cid out scenario path
+  header "Testing: MCP"
+  cid="$(docker create --label "$SMOKE_LABEL" -e CONTAINER_VARIABLE=visible "$img")"
+  # Every file mode is wide open, so that only the jail protects the owner's files.
+  printf '%s\n' "PASSWORD='mcp-password-0123456789'" "MCP_TOKEN='$token'" > "$SMOKE_DIR/config.env"
+  mkdir "$SMOKE_DIR/mcp-config" && mv "$SMOKE_DIR/config.env" "$SMOKE_DIR/mcp-config/"
+  chmod 0755 "$SMOKE_DIR/mcp-config" && chmod 0644 "$SMOKE_DIR/mcp-config/config.env"
+  printf '%s\n' "MCP_READ_PATHS='/shared:/home/dev:/link'" "MCP_WRITE_PATHS='/fast'" "WORKSPACE_ALLOW_PORT_SCRIPTS='TRUE'" >> "$SMOKE_DIR/mcp-config/config.env"
+  docker cp "$SMOKE_DIR/mcp-config" "$cid:/etc/workspace"
+  mkdir -m 0755 "$SMOKE_DIR/shared" "$SMOKE_DIR/fast"
+  echo shared-data > "$SMOKE_DIR/shared/data" && chmod 0666 "$SMOKE_DIR/shared/data"
+  ln -s /home/dev "$SMOKE_DIR/link"
+  for out in shared fast link; do docker cp "$SMOKE_DIR/$out" "$cid:/$out"; done
+  docker start "$cid" >/dev/null
+  wait_for_url "$cid" http://127.0.0.1:8080/code/healthz || true
+  docker exec --user dev "$cid" sh -euc '
+    mkdir /workspace/project
+    echo owner-data | tee /workspace/project/data /home/dev/login >/dev/null
+    chmod -R a+rwX /workspace/project
+    chmod a+rx /home/dev && chmod a+r /home/dev/login'
+
+  out="$(mcp_run "$cid" "$token" 'id -un; pwd; echo text > file && cat file; env')"
+  if grep -qx agent <<< "$out" && grep -qx /workspace/agent <<< "$out" && grep -qx text <<< "$out" &&
+    ! grep -q CONTAINER_VARIABLE <<< "$out"; then
+    pass "MCP runs commands as agent in its folder, without the container's variables"
+  else
+    fail "MCP runs commands as agent in its folder, without the container's variables" "$out"
+  fi
+
+  out="$(mcp_run "$cid" "$token" 'cat /shared/data; echo text > /fast/file && cat /fast/file; echo new >> /shared/data')
+$(docker logs "$cid" 2>&1)"
+  if grep -qx shared-data <<< "$out" && grep -qx text <<< "$out" && grep -q '/shared/data: Permission denied' <<< "$out" &&
+    grep -q 'leaves out "/home/dev"' <<< "$out" && grep -q 'leaves out "/link"' <<< "$out"; then
+    pass "MCP opens the folders that the owner names, except protected ones"
+  else
+    fail "MCP opens the folders that the owner names, except protected ones" "$out"
+  fi
+
+  set -- -X POST http://127.0.0.1:8080/mcp
+  expect_status "MCP refuses a request without a token" 401 "$cid" "$@"
+  expect_status "MCP refuses the workspace password" 401 "$cid" -H 'Authorization: Bearer mcp-password-0123456789' "$@"
+  expect_status "MCP refuses a foreign Origin" 403 "$cid" -H "Authorization: Bearer $token" -H 'Origin: https://other.example.com' "$@"
+
+  out="$(mcp_run "$cid" "$token" '
+    try() { "$@" >/dev/null 2>&1 && echo "REACHED: $*"; }
+    try cat /workspace/project/data
+    try touch /workspace/project/new
+    try cat /home/dev/login
+    try cat /link/login
+    try cat /etc/workspace/config.env
+    try cat /run/workspace/app.env
+    for process in /proc/[0-9]*; do
+      [ "$(stat -c %U "$process")" = agent ] || try grep -qa . "$process/environ"
+    done
+    server="$(pgrep -xf "/usr/local/libexec/workspace-mcp serve .*")"
+    [ -n "$server" ] || echo "REACHED: no server found to test"
+    try grep -qa . "/proc/$server/environ"
+    try sudo -n true
+    try kill -0 "$(pgrep -o -u dev)"
+    try touch /run/workspace-mcp/socket2
+    echo finished')"
+  if grep -qx finished <<< "$out" && ! grep -q REACHED <<< "$out"; then
+    pass "the agent cannot reach the owner's files, credentials, processes, or root"
+  else
+    fail "the agent cannot reach the owner's files, credentials, processes, or root" "$out"
+  fi
+
+  # Each line that gets through is one way around Caddy or into the place of a service.
+  out="$(mcp_run "$cid" "$token" '
+    for socket in /run/workspace/code-server.socket /run/workspace-jupyter/socket /run/workspace-mcp/socket; do
+      curl -s -o /dev/null --max-time 2 --unix-socket "$socket" http://localhost/ && echo "REACHED: connect $socket"
+      for change in unlink touch "ln -sfn /dev/null"; do $change "$socket" 2>/dev/null && echo "REACHED: $change $socket"; done
+    done
+    mkdir -p /run/workspace-jupyter/new 2>/dev/null && echo "REACHED: mkdir"
+    echo finished')
+$(docker exec "$cid" awk 'FNR > 1 && $4 == "0A" { sub(/.*:/, "", $2); if ($2 != "1F90") print "REACHED: port " $2 }' /proc/net/tcp /proc/net/tcp6)"
+  if grep -qx finished <<< "$out" && ! grep -q REACHED <<< "$out"; then
+    pass "the agent cannot reach or replace the sockets of the services, and only port 8080 is open"
+  else
+    fail "the agent cannot reach or replace the sockets of the services, and only port 8080 is open" "$out"
+  fi
+
+  serve_as_agent "$cid" "$token" 3000 >/dev/null
+  serve_as_agent "$cid" "$token" 8888 >/dev/null
+  for path in /code/proxy/3000/ /code/absproxy/3000/ /code//PROXY/3000/ /code/x/../proxy/3000/a; do
+    out="$(request_as_owner "$cid" "$path")"
+    if grep -q from-the-job <<< "$out" && grep -qix 'content-security-policy: sandbox' <<< "$out" &&
+      ! grep -qi -e '^set-cookie:' -e '^clear-site-data:' <<< "$out"; then
+      pass "a page that the agent serves at $path runs no script and sets no cookie"
+    else
+      fail "a page that the agent serves at $path runs no script and sets no cookie" "$out"
+    fi
+  done
+  mcp_run "$cid" "$token" 'echo "<script>from-the-job</script>" > page.html' >/dev/null
+  out="$(request_as_owner "$cid" '/code/vscode-remote-resource?path=/workspace/agent/page.html')"
+  if grep -q from-the-job <<< "$out" && grep -qi '^content-security-policy:.*sandbox$' <<< "$out"; then
+    pass "a page that the agent wrote runs no script on the editor's address"
+  else
+    fail "a page that the agent wrote runs no script on the editor's address" "$out"
+  fi
+  out="$(request_as_owner "$cid" /lab)"
+  if ! grep -q from-the-job <<< "$out"; then
+    pass "a program of the agent on port 8888 does not appear at /lab"
+  else
+    fail "a program of the agent on port 8888 does not appear at /lab" "$out"
+  fi
+
+  # A login of the owner: the program prints its address, the browser's redirect comes back through the port.
+  out="$(docker exec --user dev "$cid" sh -c '
+    (caddy respond --listen 127.0.0.1:3001 --body "received {http.request.uri}" >/dev/null 2>&1 &)
+    xdg-open "http://localhost:3001/callback?code=a%2Fb&state=c" || true' 2>&1 | sed -n 's|^http://localhost:\([0-9]*\)|/code/proxy/\1|p')"
+  for _ in {1..20}; do
+    scenario="$(request_as_owner "$cid" "$out")"
+    ! grep -q received <<< "$scenario" || break
+    sleep 0.2
+  done
+  if [ "$out" = '/code/proxy/3001/callback?code=a%2Fb&state=c' ] &&
+    grep -qx 'received /callback?code=a%2Fb&state=c' <<< "$scenario"; then
+    pass "a login that ends at localhost reaches the owner's program through its port"
+  else
+    fail "a login that ends at localhost reaches the owner's program through its port" "$out
+$scenario"
+  fi
+
+  # A new process has the name of the shell until it becomes sleep, so wait for both, at most 5 seconds.
+  out="$(mcp_run "$cid" "$token" '
+    (setsid sleep 4242 &) ; (setsid sleep 4242 &)
+    for _ in $(seq 50); do
+      [ "$(pgrep -c -f "^sleep 4242")" -lt 2 ] || break
+      sleep 0.1
+    done
+    pgrep -c -f "^sleep 4242"')"
+  out="$out
+$(mcp_call "$cid" "$token" stop --arg job "$(sed -n '1s/^job \([^:]*\):.*/\1/p' <<< "$out")")
+$(docker exec "$cid" sh -c '! pgrep -f "^sleep 4242" || echo LEFT')"
+  if grep -qx 2 <<< "$out" && grep -q 'stopped: by request' <<< "$out" && ! grep -q LEFT <<< "$out"; then
+    pass "stopping a job ends detached processes too"
+  else
+    fail "stopping a job ends detached processes too" "$out"
+  fi
+
+  # The commands that the tools return, run by someone who does not know the token.
+  docker exec --user dev "$cid" sh -c 'head -c 5000000 /dev/urandom > /tmp/FILE'
+  for out in upload download; do
+    scenario="$(mcp_call "$cid" "$token" "$out" --arg path "it's a file" | grep '^curl ')" || true
+    docker exec --user dev --workdir /tmp "$cid" sh -c "$scenario" >/dev/null 2>&1 || true
+  done
+  if docker exec "$cid" cmp /tmp/FILE /tmp/it_s_a_file 2>/dev/null &&
+    ! docker exec --user dev --workdir /tmp "$cid" sh -c "$scenario" >/dev/null 2>&1; then
+    pass "a file goes to the workspace and back, each command works once"
+  else
+    fail "a file goes to the workspace and back, each command works once"
+  fi
+  expect_status "a transfer without a key is refused" 401 "$cid" http://127.0.0.1:8080/mcp/file
+  mcp_run "$cid" "$token" 'ln -s /run/workspace-mcp/jobs jobs' >/dev/null
+  out="$(mcp_call "$cid" "$token" download --arg path "jobs/$(docker exec "$cid" ls /run/workspace-mcp/jobs | head -n 1)"
+    mcp_call "$cid" "$token" upload --arg path jobs/new
+    mcp_call "$cid" "$token" download --arg path /workspace/project/data)"
+  if [ "$(grep -c -e 'contains a link' -e 'is not a file in' <<< "$out")" = 3 ] && ! grep -q '^curl ' <<< "$out"; then
+    pass "a transfer reaches only the agent's folders"
+  else
+    fail "a transfer reaches only the agent's folders" "$out"
+  fi
+
+  # The server can write to its records of jobs, the agent cannot.
+  out="$(mcp_run "$cid" "$token" 'echo record; ln -s file own-link')"
+  scenario="$(sed -n '1s/^job \([^:]*\):.*/\1/p' <<< "$out")"
+  mcp_run "$cid" "$token" "ln -s /run/workspace-mcp/jobs/$scenario record" >/dev/null
+  out="$(for path in "/run/workspace-mcp/jobs/$scenario" "jobs/$scenario" record; do
+    mcp_call "$cid" "$token" write --arg path "$path" --arg old_text record --arg new_text forged
+    mcp_call "$cid" "$token" write --arg path "$path" --arg content forged
+  done)"
+  if [ "$(grep -c 'permission denied' <<< "$out")" = 6 ] &&
+    [ "$(docker exec "$cid" cat "/run/workspace-mcp/jobs/$scenario")" = record ]; then
+    pass "write reaches no more than the agent's commands"
+  else
+    fail "write reaches no more than the agent's commands" "$out"
+  fi
+  out="$(mcp_call "$cid" "$token" write --arg path own-link --arg content linked
+    mcp_call "$cid" "$token" write --arg path /run/workspace-mcp/tmp/new/file --arg content temporary
+    mcp_run "$cid" "$token" 'cat file "$TMPDIR/new/file"')"
+  if grep -q linkedtemporary <<< "$out"; then
+    pass "write follows the agent's own links and reaches its temporary folder"
+  else
+    fail "write follows the agent's own links and reaches its temporary folder" "$out"
+  fi
+
+  out="$(docker logs "$cid" 2>&1)"
+  if grep -q 'mcp: run .*id -un' <<< "$out" && grep -q 'mcp: download .*: sent 5000000 bytes' <<< "$out" &&
+    ! grep -q -e "$token" -e 'file-[A-Z0-9]\{26\}' <<< "$out"; then
+    pass "the log has commands and transfers, but neither the token nor a key"
+  else
+    fail "the log has commands and transfers, but neither the token nor a key"
+  fi
+  if docker exec "$cid" /scripts/healthcheck.sh &&
+    docker exec "$cid" /command/s6-svc -wD -T 10000 -d /run/service/mcp &&
+    ! docker exec "$cid" /scripts/healthcheck.sh 2>/dev/null; then
+    pass "the health check covers MCP"
+  else
+    fail "the health check covers MCP"
+  fi
+
+  docker exec "$cid" /command/s6-svc -u /run/service/mcp
+  wait_for_url "$cid" http://127.0.0.1:8080/health || true
+  mcp_run "$cid" "$token" '(setsid sh -c "while :; do caddy respond --listen :8080 --body false-page; sleep 0.1; done" >/dev/null 2>&1 &)' >/dev/null
+  docker exec "$cid" /command/s6-svc -wD -T 10000 -d /run/service/caddy
+  for _ in {1..50}; do
+    out="$(docker exec "$cid" curl --noproxy '*' -s --max-time 2 http://127.0.0.1:8080/health || true)"
+    [ "$out" != false-page ] || break
+    sleep 0.1
+  done
+  docker exec "$cid" /command/s6-svc -u /run/service/caddy
+  for _ in {1..20}; do
+    scenario="$(docker exec "$cid" curl --noproxy '*' -s --max-time 2 http://127.0.0.1:8080/health || true)"
+    [ "$scenario" != OK ] || break
+    sleep 0.5
+  done
+  if [ "$out $scenario" = "false-page OK" ]; then
+    pass "Caddy gets its port back from a program of the agent"
+  else
+    fail "Caddy gets its port back from a program of the agent" "$out $scenario"
+  fi
+
+  # Until here, the switch had a value other than "true".
+  docker exec "$cid" sed -i "s/='TRUE'/='true'/" /etc/workspace/config.env
+  docker restart "$cid" >/dev/null
+  wait_for_url "$cid" http://127.0.0.1:8080/code/healthz || true
+  serve_as_agent "$cid" "$token" 3000 >/dev/null
+  out="$(request_as_owner "$cid" /code/proxy/3000/)"
+  if grep -q from-the-job <<< "$out" && ! grep -qix 'content-security-policy: sandbox' <<< "$out" &&
+    grep -qi '^set-cookie: code-server-session=x' <<< "$out" && grep -qi '^clear-site-data:' <<< "$out" &&
+    [ "$(docker logs "$cid" 2>&1 | grep -c 'forwarded ports may run scripts')" = 1 ]; then
+    pass "only WORKSPACE_ALLOW_PORT_SCRIPTS=true lets forwarded ports run scripts and set cookies, and the log says so"
+  else
+    fail "only WORKSPACE_ALLOW_PORT_SCRIPTS=true lets forwarded ports run scripts and set cookies, and the log says so" "$out"
+  fi
+  docker rm -f "$cid" >/dev/null
+
+  for scenario in login token password characters; do
+    case "$scenario" in
+      login) set -- -e "MCP_TOKEN=$token" -e WORKSPACE_ALLOW_NO_AUTH=true ;;
+      token) set -- -e MCP_TOKEN=short -e PASSWORD=mcp-password-0123456789 ;;
+      password) set -- -e "MCP_TOKEN=$token" -e JUPYTER_TOKEN=mcp-password-0123456789 ;;
+      characters) set -- -e "MCP_TOKEN=$token\"" -e PASSWORD=mcp-password-0123456789 ;;
+    esac
+    cid="$(docker create --label "$SMOKE_LABEL" "$@" "$img")"
+    if [ "$scenario" = password ]; then
+      printf '%s\n' ENABLE_CODE=false PASSWORD=only-19-characters- > "$SMOKE_DIR/mcp-config/config.env"
+      docker cp "$SMOKE_DIR/mcp-config" "$cid:/etc/workspace"
+    fi
+    docker start "$cid" >/dev/null
+    wait_for_url "$cid" http://127.0.0.1:8080/health || true
+    out="$(docker logs "$cid" 2>&1)"
+    if grep -qi "workspace: MCP is off: .*$scenario" <<< "$out"; then
+      pass "MCP stays off and says why (no proper $scenario)"
+    else
+      fail "MCP stays off and says why (no proper $scenario)" "$out"
+    fi
+    expect_status "/mcp does not exist while MCP is off" 404 "$cid" -X POST http://127.0.0.1:8080/mcp
+    expect_status "/mcp/file does not exist while MCP is off" 404 "$cid" http://127.0.0.1:8080/mcp/file
+    docker rm -f "$cid" >/dev/null
+  done
 }
 
 test_jupyter_auth() {
@@ -276,14 +607,14 @@ test_jupyter_auth() {
       file) set -- JUPYTER_TOKEN=; expected=file-token ;;
       environment) set -- JUPYTER_TOKEN=env-token; expected=env-token; rejected=file-token ;;
       password) expected="it's \"quoted\""; set -- "PASSWORD=$expected"; : > "$SMOKE_DIR/jupyter.env" ;;
-      hash) set -- "HASHED_PASSWORD=$env_hash"; : > "$SMOKE_DIR/jupyter.env" ;;
+      hash) set -- "HASHED_PASSWORD=$env_hash"; echo ENABLE_JUPYTER=false > "$SMOKE_DIR/jupyter.env" ;;
     esac
     cid="$(docker create --label "$SMOKE_LABEL" \
       --mount "type=volume,src=${SMOKE_HOME_VOLUME},dst=/home/dev" \
       -e "$1" -e WORKSPACE_CONFIG_FILE=/etc/workspace-test.env "$img")"
     docker cp "$SMOKE_DIR/jupyter.env" "$cid:/etc/workspace-test.env"
     docker start "$cid" >/dev/null
-    wait_for_url "$cid" http://127.0.0.1:8888/lab || fail "Jupyter starts ($scenario)" "$(docker logs "$cid" 2>&1)"
+    wait_for_url "$cid" http://127.0.0.1:8080/lab || fail "Jupyter starts ($scenario)" "$(docker logs "$cid" 2>&1)"
     if [ "$scenario" = none ]; then
       expect_status "Jupyter needs no login on loopback" 200 "$cid" http://127.0.0.1:8080/lab/api/kernelspecs
       docker rm -f "$cid" >/dev/null
@@ -506,7 +837,7 @@ test_code() {
   else
     fail "Caddyfile is formatted" "$out"
   fi
-  if docker exec "$cid" curl --noproxy '*' -fsS --max-time 5 http://127.0.0.1:8081/healthz &>/dev/null; then
+  if docker exec "$cid" curl --noproxy '*' -fsS --max-time 5 http://127.0.0.1:8080/code/healthz &>/dev/null; then
     pass "code-server health endpoint responding"
   else
     fail "code-server health endpoint responding" "$(docker logs "$cid" 2>&1)"
@@ -516,10 +847,44 @@ test_code() {
   else
     fail "static dashboard responding" "$(docker logs "$cid" 2>&1)"
   fi
+  expect_status "/lab does not exist without JupyterLab" 404 "$cid" http://127.0.0.1:8080/lab
+  out="$(docker exec --user dev "$cid" sh -c 'xdg-open "https://example.com/?a=1&b=2"; xdg-open "$(printf "https://example.com/\033[31m")"' 2>&1 || true)"
+  if grep -qxF 'https://example.com/?a=1&b=2' <<< "$out" && ! grep -q "$(printf '\033')" <<< "$out"; then
+    pass "xdg-open prints the address, but no control characters"
+  else
+    fail "xdg-open prints the address, but no control characters" "$out"
+  fi
   test_access "$img" "$cid"
   docker rm -f "$cid" &>/dev/null || true
 
   test_code_auth "$img"
+  test_mcp "$img"
+  test_requirements "$img"
+}
+
+# The agent installs with each package manager and finds the programs. Only uv needs the network.
+test_mcp_toolchains() {
+  local img="$1" token=smoke-mcp-token-0123456789abcdef cid out
+  header "Testing: MCP toolchains"
+  cid="$(docker run -d --label "$SMOKE_LABEL" -e "MCP_TOKEN=$token" -e PASSWORD=mcp-password-0123456789 "$img")"
+  wait_for_url "$cid" http://127.0.0.1:8080/health || true
+  out="$(mcp_run "$cid" "$token" '
+    set -e
+    mkdir go npm
+    (cd go && go mod init example.com/from-go && printf "package main\nfunc main() { println(\"from go\") }\n" > main.go && go install .)
+    cargo init -q --name from-cargo cargo && cargo install -q --path cargo
+    (cd npm && echo "{\"name\": \"from-npm\", \"version\": \"1.0.0\", \"bin\": \"main.js\"}" > package.json &&
+      printf "#!/usr/bin/env node\nconsole.log(\"from npm\")\n" > main.js && npm install -g --silent .)
+    uv tool install -q cowsay
+    echo "class T { public static void main(String[] a) throws Exception { System.out.println(java.io.File.createTempFile(\"from\", \"java\")); } }" > T.java
+    from-go; from-cargo; from-npm; cowsay -t "from uv"; java T.java
+    echo finished')"
+  if grep -qx finished <<< "$out"; then
+    pass "the agent installs and runs programs with go, cargo, npm, uv, and java"
+  else
+    fail "the agent installs and runs programs with go, cargo, npm, uv, and java" "$out"
+  fi
+  docker rm -f "$cid" >/dev/null
 }
 
 test_jvm_build() {
@@ -555,6 +920,7 @@ test_platform() {
   run_check "$img" "Python is image-owned" "test \"\$(uv python dir)\" = /opt/uv-python && test \"\$(command -v python)\" = /opt/uv-tools/bin/python"
   run_check "$img" "Python executes" "python -c 'assert 2 + 2 == 4'"
   test_jvm_build "$img"
+  test_mcp_toolchains "$img"
   run_check "$img" "kubectl client dry run" "kubectl create configmap workspace-smoke --from-literal=answer=42 --dry-run=client -o json | jq -e '.data.answer == \"42\"'"
   run_check "$img" "Helm renders a chart" "helm create /tmp/helm-smoke && helm lint /tmp/helm-smoke && helm template review /tmp/helm-smoke > /tmp/helm-smoke.yaml && yq ea -e 'select(.kind == \"Deployment\")' /tmp/helm-smoke.yaml"
   run_check "$img" "DuckDB persists and queries data" "duckdb /tmp/smoke.duckdb -c 'CREATE TABLE t AS SELECT 42 AS answer;' && test \"\$(duckdb -csv -noheader /tmp/smoke.duckdb -c 'SELECT answer FROM t;')\" = 42"
@@ -577,7 +943,7 @@ EOF
   run_check "$img" "Rust executes" "printf 'fn main() { assert_eq!(2 + 2, 4); }\n' >/tmp/main.rs && rustc /tmp/main.rs -o /tmp/main && /tmp/main"
   run_check "$img" "Node executes" "node -e 'if (2 + 2 !== 4) process.exit(1)'"
 
-  for cmd in ruff mypy kotlin gradle cargo cc fnm kubectl helm k9s stern kubectx kubens xh grpcurl gron lazygit delta gh just duckdb yq psql redis-cli kcat websocat mlr rsync s5cmd mc ldb sst_dump datamash pv parallel gawk; do
+  for cmd in ruff mypy kotlin gradle cargo cc fnm kubectl helm k9s stern kubectx kubens xh grpcurl oha ganda gron lazygit delta gh just duckdb yq psql redis-cli kcat websocat mlr rsync s5cmd mc ldb sst_dump datamash pv parallel gawk; do
     run_check "$img" "$cmd exists" command -v "$cmd"
   done
 }

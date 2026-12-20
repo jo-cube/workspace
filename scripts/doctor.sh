@@ -83,8 +83,8 @@ done
 echo ""
 echo "--- Network ---"
 check_service "http://127.0.0.1:8080/health" "Caddy proxy"
-[ "${ENABLE_CODE:-false}" = "true" ] && check_service "http://127.0.0.1:8081/healthz" "code-server"
-[ "${ENABLE_JUPYTER:-false}" = "true" ] && check_service "http://127.0.0.1:8888/lab" "JupyterLab"
+[ "${ENABLE_CODE:-false}" = "true" ] && check_service "http://127.0.0.1:8080/code/healthz" "code-server"
+[ "${ENABLE_JUPYTER:-false}" = "true" ] && check_service "http://127.0.0.1:8080/lab" "JupyterLab"
 
 echo ""
 echo "--- Filesystem ---"

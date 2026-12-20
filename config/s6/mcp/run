@@ -1,0 +1,38 @@
+#!/bin/sh
+# MCP server — lets a local agent run commands as the user agent (behind Caddy at /mcp); see docs/mcp.md
+# scripts/decide-mcp.sh writes this file only if MCP is on.
+if [ ! -e /run/workspace/mcp ]; then
+  exec sleep infinity
+fi
+
+config_file="${WORKSPACE_CONFIG_FILE:-/etc/workspace/config.env}"
+server=/usr/local/libexec/workspace-mcp
+
+# After a crash, end what the previous server had started. kill spares only the shell that calls it.
+result=0
+s6-setuidgid agent sh -c 'kill -KILL -1' 2>/dev/null || result=$?
+[ "$result" -le 128 ] || exit 1
+
+# What the agent installs goes to its home, and its programs come first on the PATH. The image points the same
+# settings at /cache and /opt, which belong to dev; /etc/profile.d/workspace.sh keeps what is set here.
+home=/workspace/agent/.home
+tmp=/run/workspace-mcp/tmp
+
+# Root creates the socket, for Caddy only, in a directory that agent cannot write to. So agent can stop the
+# server, but it cannot answer in its place and collect the token, nor send a request that names a false address
+# for the log. The server gets only a hash of the token, as file 3.
+exec s6-applyuidgid -u 0 -g "$(id -g caddy)" \
+  s6-ipcserver-socketbinder -a 0660 /run/workspace-mcp/socket \
+  s6-setuidgid agent \
+  env -i -C /workspace/agent \
+    PATH="$home/.local/bin:$home/go/bin:$home/.cargo/bin:${WORKSPACE_IMAGE_PATH#/command:}" \
+    HOME="$home" USER=agent LOGNAME=agent SHELL=/bin/bash \
+    TMPDIR="$tmp" TMUX_TMPDIR="$tmp" JAVA_TOOL_OPTIONS="-Djava.io.tmpdir=$tmp" \
+    UV_CACHE_DIR="$home/.cache/uv" UV_TOOL_DIR="$home/.local/share/uv/tools" UV_TOOL_BIN_DIR="$home/.local/bin" \
+    NPM_CONFIG_PREFIX="$home/.local" GOPATH="$home/go" CARGO_HOME="$home/.cargo" GRADLE_USER_HOME="$home/.gradle" \
+    GIT_CEILING_DIRECTORIES=/workspace \
+    MCP_READ_PATHS="$(cat /run/workspace/mcp-read)" MCP_WRITE_PATHS="$(cat /run/workspace/mcp-write)" \
+    LANG="$LANG" LC_ALL="$LC_ALL" TZ="$TZ" \
+    SSL_CERT_FILE="$SSL_CERT_FILE" REQUESTS_CA_BUNDLE="$REQUESTS_CA_BUNDLE" \
+    NODE_USE_SYSTEM_CA="$NODE_USE_SYSTEM_CA" UV_SYSTEM_CERTS="$UV_SYSTEM_CERTS" \
+  "$server" jail server "$config_file" "$server" serve "$config_file" 3< /run/workspace/mcp

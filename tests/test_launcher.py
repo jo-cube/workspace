@@ -52,7 +52,7 @@ class LauncherTests(unittest.TestCase):
         self.env = {k: v for k, v in os.environ.items() if not k.startswith(
             ("JUST_", "COMPOSE_", "TEST_")) and k not in
             ("REGISTRY", "TAG", "FLAVOR", "BASE_IMAGE", "WORKSPACE_PORT",
-             "WORKSPACE_BIND_ADDRESS", "WORKSPACE_ALLOW_NO_AUTH", "PASSWORD", "HASHED_PASSWORD",
+             "WORKSPACE_BIND_ADDRESS", "WORKSPACE_ALLOW_NO_AUTH", "WORKSPACE_ALLOW_PORT_SCRIPTS", "PASSWORD", "HASHED_PASSWORD",
              "JUPYTER_TOKEN", "WORKSPACE_CONFIG_FILE", "PUBLISH")}
         self.env["TEST_DOCKER_LOG"] = str(self.log)
 
@@ -253,7 +253,8 @@ class LauncherTests(unittest.TestCase):
         for enterprise in (False, True):
             for dotenv, host_ip, allow in (("", "127.0.0.1", None),
                                            ("WORKSPACE_BIND_ADDRESS=\n", "127.0.0.1", None),
-                                           ("WORKSPACE_BIND_ADDRESS=0.0.0.0\nWORKSPACE_ALLOW_NO_AUTH=true\n",
+                                           ("WORKSPACE_BIND_ADDRESS=0.0.0.0\nWORKSPACE_ALLOW_NO_AUTH=true\n"
+                                            "WORKSPACE_ALLOW_PORT_SCRIPTS=true\n",
                                             "0.0.0.0", "true")):
                 with self.subTest(enterprise=enterprise, dotenv=dotenv):
                     project = self.project(enterprise, dotenv)
@@ -264,6 +265,7 @@ class LauncherTests(unittest.TestCase):
                     self.assertEqual(service["ports"][0]["host_ip"], host_ip)
                     self.assertEqual(service["environment"]["WORKSPACE_BIND_ADDRESS"], host_ip)
                     self.assertEqual(service["environment"].get("WORKSPACE_ALLOW_NO_AUTH"), allow)
+                    self.assertEqual(service["environment"].get("WORKSPACE_ALLOW_PORT_SCRIPTS"), allow)
 
     def test_compose_and_bake_resolve_the_same_image(self):
         for enterprise in (False, True):

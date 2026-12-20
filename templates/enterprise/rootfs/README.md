@@ -1,7 +1,7 @@
 # Files added to the image
 
 This directory mirrors `/`. Everything here except this README is copied into the
-image, owned by root and executable:
+image, owned by root and executable. Use these paths relative to `rootfs/`.
 
 | To add | Create |
 |--------|--------|
@@ -14,6 +14,10 @@ image, owned by root and executable:
 [Extending the image](https://github.com/jo-cube/workspace/blob/main/docs/architecture.md#extending-the-image)
 explains each hook, with a complete example. Startup steps, services, routes, and
 health checks need a base image of `2.0.0` or later.
+
+If MCP may be on, let a service behind a route listen on a Unix socket. The
+agent can take the port while the service is down.
+[Route](https://github.com/jo-cube/workspace/blob/main/docs/architecture.md#route) shows how.
 
 Use only `etc/` and `usr/local/`. Every directory you create here gets mode 0755 in the
 image, also where the image has a stricter one, and files under `home/dev/` reach

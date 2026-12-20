@@ -13,13 +13,19 @@ services:
       - ./config:/etc/enterprise:ro
       - ./runtime-config:/etc/workspace:ro
       - ./secrets:/secrets:ro
+      # For MCP on macOS, see docs/configuration.md#agents-over-mcp; also add agent: to the volumes below.
+      # - agent:/workspace/agent
     env_file: ./config/proxy.env
     environment:
       - WORKSPACE_CONFIG_FILE
       - PASSWORD
       - HASHED_PASSWORD
       - JUPYTER_TOKEN
+      - MCP_TOKEN
+      - MCP_READ_PATHS
+      - MCP_WRITE_PATHS
       - WORKSPACE_ALLOW_NO_AUTH
+      - WORKSPACE_ALLOW_PORT_SCRIPTS
       # Tells the startup rule how the port above is published.
       - WORKSPACE_BIND_ADDRESS=${WORKSPACE_BIND_ADDRESS:-127.0.0.1}
       # Optional hardening, see docs/configuration.md#hardening:

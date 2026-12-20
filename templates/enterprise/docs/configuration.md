@@ -1,195 +1,153 @@
-# Configuration guide
+# Configure the overlay
+
+Use [the build and mount table](architecture.md) to check which changes
+need a rebuild. Use `just up` to build and try them locally.
 
 ## Image selection
 
-Set non-secret image selection in `.env`:
+Both Bake and Compose use `REGISTRY:TAG` for the **result** of the build.
+Put non-secret selections in `.env` beside the [justfile](../justfile).
+Exported values take precedence.
 
-```dotenv
-REGISTRY=registry.internal.example.com/workspace
-TAG=latest
+| Name | Default | Effect |
+| --- | --- | --- |
+| `REGISTRY` | Placeholder in [Bake](../docker-bake.hcl) and [Compose](../compose.yaml) | Complete destination repository including the image name. Replace before pushing |
+| `TAG` | `latest` | Tag of the company image |
+| `BASE_IMAGE` | Empty override, so the [Dockerfile](../Dockerfile) selects `platform-latest` | Build input only. Overrides even a pinned base |
+
+To try the smaller base for one build, run
+
+```bash
+BASE_IMAGE=ghcr.io/jo-cube/workspace:code-latest just build
 ```
 
-The Just commands load this file for both Bake and Compose. Exported variables
-take precedence. `just build` builds `${REGISTRY}:${TAG}` from `BASE_IMAGE`;
-`just pull` downloads it; `just start` waits for it to be healthy, building only
-if it is missing locally. `just up` always rebuilds before starting.
+This replaces the local result at the selected tag. Rebuild with your
+normal settings before using that tag again.
 
 ### Pin the base image
 
-The default in the `Dockerfile` follows `platform-latest`, so two builds can
-start from different images. For real use, pin a release:
+For a repeatable deployment, [verify the base image](https://github.com/jo-cube/workspace/blob/main/docs/images.md#verify-an-image)
+and copy its full digest. Set the default `ARG BASE_IMAGE` in the
+Dockerfile to the image name followed by `@` and that digest. For example,
+replace the ellipsis below with the verified hexadecimal value.
 
-1. Check that the release comes from its repository's release workflow. Releases
-   from `2.0.0` on are signed; the command needs the [GitHub CLI](https://cli.github.com)
-   and prints the digest:
+```dockerfile
+ARG BASE_IMAGE=ghcr.io/jo-cube/workspace:platform-latest@sha256:…
+```
 
-   ```bash
-   gh attestation verify oci://ghcr.io/jo-cube/workspace:platform-<version> \
-     --repo jo-cube/workspace \
-     --signer-workflow jo-cube/workspace/.github/workflows/release-images.yml
-   ```
-
-2. Put the version and that digest in the `Dockerfile`, and commit it:
-
-   ```dockerfile
-   ARG BASE_IMAGE=ghcr.io/jo-cube/workspace:platform-<version>@sha256:<digest>
-   ```
-
-Docker uses the digest; the version is for the reader. To update, repeat both
-steps. `BASE_IMAGE` in `.env` or the environment overrides the pin: use it to try
-another base, not to pin, because `.env` is not in Git and CI would not see it.
+Docker uses the digest even if the tag moves. Commit the pin, leave
+`BASE_IMAGE` unset in CI and locally, and repeat verification to update it.
 
 ## CA certificates
 
-Place `.crt` files in `config/ca-certificates/`. They are added to the system trust store at build time. Rebuild after changing certificates; the Compose configuration mount does not refresh system trust. Clients with their own trust store, such as the SDKMAN JDK, require separate trust configuration.
-
-```bash
-config/ca-certificates/
-├── root-ca.crt
-└── issuing-ca.crt
-```
-
-Real certificate files are gitignored. If CI stores them as secrets, write them into this directory before `just build`. Debian's `update-ca-certificates` expects certificate files in this directory to end in `.crt`; the basename is yours.
-
-```bash
-install -m 0644 "$CI_TRUST_BUNDLE" config/ca-certificates/root-ca.crt
-just build
-```
+Place one public PEM certificate per `.crt` file in
+[`config/ca-certificates/`](../config/ca-certificates/README).
+Keep private keys out. Supply the ignored files [before a CI build](architecture.md#build-in-ci).
+Rebuild to update system trust. Clients with their own trust store,
+including the SDKMAN JDK, may need a separate import.
 
 ## Proxy
 
-Edit `config/proxy.env` with env-file syntax:
+Edit [`config/proxy.env`](../config/proxy.env). Use trusted shell
+assignments that also work as a Compose environment file. Keep credentials
+out. By default the file sets nothing.
 
-```bash
-HTTP_PROXY=http://proxy.internal.example.com:8080
-HTTPS_PROXY=http://proxy.internal.example.com:8080
-NO_PROXY=localhost,127.0.0.1,.internal.example.com
-http_proxy=http://proxy.internal.example.com:8080
-https_proxy=http://proxy.internal.example.com:8080
-no_proxy=localhost,127.0.0.1,.internal.example.com
-```
+| Names | Use |
+| --- | --- |
+| `HTTP_PROXY` and `http_proxy` | Proxy for HTTP requests |
+| `HTTPS_PROXY` and `https_proxy` | Proxy for HTTPS requests |
+| `NO_PROXY` and `no_proxy` | Comma-separated bypass list. Include `localhost` and `127.0.0.1` |
 
-`just build` sources this file for build proxy arguments. Compose injects it
-into the container environment. Bash and zsh login and interactive shells also
-source `/etc/enterprise/proxy.env`, including with an existing home volume;
-assignments in that file override inherited shell values. Later user startup
-files can override these defaults. Shells that disable startup files opt out.
+Keep both cases in sync. The build and push recipes source this file.
+Bake passes the uppercase values as build arguments in both cases.
+Compose also loads the file into the container environment.
 
-Outside Compose, pass `--env-file config/proxy.env` to `docker run` when services
-or non-login, non-interactive commands need proxy variables. Use trusted
-assignment-only content compatible with shell and env-file syntax, and keep
-proxy credentials out of it.
-
-## Workspace authentication
-
-Put optional code-server and Jupyter credentials in
-`runtime-config/config.env`:
-
-```bash
-PASSWORD='change-me'
-```
-
-This protects code-server and JupyterLab; add `JUPYTER_TOKEN` for a separate
-JupyterLab login. The [startup rule](https://github.com/jo-cube/workspace/blob/main/docs/architecture.md#startup-rule)
-describes who can reach the workspace with and without a credential, and
-`WORKSPACE_ALLOW_NO_AUTH` for use behind your own login proxy.
-
-The directory is gitignored, excluded from the Docker build context, and
-mounted read-only at `/etc/workspace/`. Non-empty environment values
-override matching file variables, but code-server hashes take priority over
-plaintext passwords across sources. Empty environment values do not clear file
-credentials.
+Bash and zsh login and interactive shells source the installed file, even
+with an existing home volume. Assignments there override inherited values.
+User startup files can change them again. Shells that skip startup files
+miss these defaults. Outside Compose, use `--env-file config/proxy.env`
+with `docker run` for services and non-interactive commands that need it.
 
 ## Git
 
-Edit `config/git/gitconfig` for enterprise defaults and rebuild to update
-`/etc/gitconfig`. Mounting `config/` does not replace this system file. Normal
-Git user and repository configuration can override these defaults:
-
-```ini
-[http]
-    sslCAInfo = /etc/ssl/certs/ca-certificates.crt
-    proxy = http://proxy.internal.example.com:8080
-
-[url "https://github.internal.example.com/"]
-    insteadOf = gh:
-```
+Edit [`config/git/gitconfig`](../config/git/gitconfig) and rebuild.
+Review the existing branch, pull, push and line-ending defaults. Local
+user and repository settings can override them. To check the system
+default in an editor terminal, run `git config --system init.defaultBranch`.
+The supplied file gives `main`.
 
 ## Package registries
 
-Place endpoints and mirrors in `config/registry/`:
-
-```
-config/registry/
-├── .npmrc.example
-├── pip.conf.example
-├── maven-settings.xml.example
-├── gradle-init.gradle.example
-├── cargo-config.toml.example
-└── go.env.example
-```
-
-Copy examples to real filenames when you want them active, and commit those
-files: CI builds from a clean checkout, so an ignored file would be missing from
-the image without an error.
-
-**Never put a token in them.** They are in Git and in the image. `.npmrc` can name
-a variable, as the example does: write `${NPM_TOKEN}` literally, and npm reads the
-variable when it runs. Set it in `runtime-config/config.env`, which reaches editor
-terminals and notebooks. A file that must contain a token belongs in `secrets/`; for
-example, set `NPM_CONFIG_USERCONFIG=/secrets/.npmrc`.
+Copy just the examples you need from [`config/registry/`](../config/registry/README).
+For example, run
 
 ```bash
 cp config/registry/pip.conf.example config/registry/pip.conf
 cp config/registry/.npmrc.example config/registry/.npmrc
 ```
 
-Point tools at active files through compose, CI, or your shell:
+Set your endpoints and uncomment the relevant lines. Commit the active,
+non-secret files so CI includes them. Point each client at its file.
+For these two, put the following in `runtime-config/config.env`.
 
 ```bash
 PIP_CONFIG_FILE=/etc/enterprise/registry/pip.conf
 NPM_CONFIG_USERCONFIG=/etc/enterprise/registry/.npmrc
-GOENV=/etc/enterprise/registry/go.env
-mvn -s /etc/enterprise/registry/maven-settings.xml ...
 ```
 
-Docker registry mirrors and auth usually belong on the host Docker daemon or CI runner, not inside this image. Keep auth tokens in Docker credentials, CI secrets, or `/secrets/`.
+Use the literal placeholder `${NPM_TOKEN}` in `.npmrc` and supply the
+value at runtime. A file that must contain a token belongs in a secret
+mount. For example, point `NPM_CONFIG_USERCONFIG` at `/secrets/.npmrc`.
+Docker registry mirrors and sign-in belong on the Docker host or CI runner.
 
-## Secrets
+## Workspace authentication
 
-Create a `secrets/` directory (gitignored) for runtime secrets:
+For local use put [browser credentials](https://github.com/jo-cube/workspace/blob/main/docs/settings.md#browser-logins)
+in `runtime-config/config.env`. Treat this file as a root script. After
+editing, run `docker compose restart workspace`. Use `secrets/` for
+file-based secrets and point clients at their paths under `/secrets`.
+In production supply these mounts or environment variables through your
+platform's secret store.
 
-```
-secrets/
-├── vault-token
-├── ssh-key
-└── registry-auth.json
-```
+Check [all settings](https://github.com/jo-cube/workspace/blob/main/docs/settings.md) and
+[who can reach the port](https://github.com/jo-cube/workspace/blob/main/docs/architecture.md#startup-rule).
+Changing the bind address alone doesn't add a login or encryption.
 
-Mounted read-only at `/secrets/` in the container.
+## Agents over MCP
+
+Before offering MCP, check [what is not prevented](https://github.com/jo-cube/workspace/blob/main/docs/mcp.md#what-is-not-prevented).
+Token holders can run programs and transfer files as the agent. Restrict
+the workspace network and keep credentials out of readable image files.
+
+- Follow [MCP setup](https://github.com/jo-cube/workspace/blob/main/docs/mcp.md#switch-it-on-and-off)
+  for each workspace. Check the [kernel](https://github.com/jo-cube/workspace/blob/main/docs/mcp.md#older-kernels)
+  and [proxy](https://github.com/jo-cube/workspace/blob/main/docs/container-requirements.md#one-http-port).
+- For a macOS bind mount, uncomment `- agent:/workspace/agent` in
+  [Compose](../compose.yaml). Add `agent:` beside `home:` and `cache:`
+  under the top-level `volumes:`. Run `just start` to apply it.
+- Give users the [client instructions](https://github.com/jo-cube/workspace/blob/main/docs/mcp-clients.md).
+  Review [extra folders](https://github.com/jo-cube/workspace/blob/main/docs/mcp-tools.md#share-a-folder)
+  before sharing any. A login in a shared file gives the agent that login.
+- To rule it out for every deployment,
+  [remove the server at build time](https://github.com/jo-cube/workspace/blob/main/docs/mcp.md#forbid-it-in-a-downstream-image).
+
+## Platform requirements
+
+Keep the inherited entrypoint. Follow the [one-port deployment guide](https://github.com/jo-cube/workspace/blob/main/docs/container-requirements.md)
+for HTTPS, root, capabilities, volumes and Kubernetes. Add tools, routes
+and services through [`rootfs/`](../rootfs/README.md).
 
 ## Hardening
 
-Both are off by default, because each takes something away. Uncomment them in
-`compose.yaml`, or set the same on your platform:
+Both options are commented out in [Compose](../compose.yaml). Uncomment
+the ones you need and run `just start` to recreate the service.
 
-- **No sudo:** `security_opt: ["no-new-privileges:true"]`, on Kubernetes
-  `allowPrivilegeEscalation: false`. `dev` can no longer become root, so
-  `apt install`, `tcpdump`, and editing `/etc` stop working; install what people
-  need in the image. Editor extensions and uv, npm, cargo, and SDKMAN installs
-  still work. If you use `HASHED_PASSWORD`, also set `JUPYTER_TOKEN` to log in to
-  JupyterLab: only root can read the generated token.
-- **No port previews:** `CS_DISABLE_PROXY=1`. code-server shows programs that listen
-  on a port under `/code/proxy/<port>/`, on the same origin as the editor and
-  JupyterLab. A script in such a page can therefore use both with your session.
-
-## Environment variables
-
-| Variable | Purpose |
-|----------|---------|
-| `HTTP_PROXY` / `HTTPS_PROXY` | Corporate proxy |
-| `NO_PROXY` | Proxy bypass list |
-| `NPM_TOKEN` | npm registry auth |
-| `PIP_INDEX_URL` | Python package index |
-| `VAULT_ADDR` | HashiCorp Vault address |
-| `VAULT_TOKEN` | Vault auth (prefer /secrets/ mount) |
+- `security_opt: ["no-new-privileges:true"]` disables sudo. On Kubernetes,
+  use `allowPrivilegeEscalation: false`. Install system packages at build
+  time. Tools that require privilege, such as packet capture, can fail.
+  User installs and editor extensions still work. Check the
+  [Jupyter login when using a hash](https://github.com/jo-cube/workspace/blob/main/docs/settings.md#browser-logins).
+- `CS_DISABLE_PROXY=1` disables editor port previews. This also removes
+  the preview route for [login callbacks](https://github.com/jo-cube/workspace/blob/main/docs/tools.md#logins-that-open-a-browser).
+  Review the [risks of forwarded ports](https://github.com/jo-cube/workspace/blob/main/docs/mcp.md#forwarded-ports)
+  before allowing scripts there.

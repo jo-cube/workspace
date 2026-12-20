@@ -69,12 +69,12 @@ health:
     @echo "workspace healthy"
 
 # Reset runtime data, keep workspace files and build cache
-[confirm("Delete this workspace's container and its home and cache volumes? [y/N]")]
+[confirm("Delete this workspace's container and volumes (home, cache, and agent if configured)? [y/N]")]
 reset:
     docker compose down -v
 
 # Reset runtime data and bind-mounted workspace files, keep build cache
-[confirm("Delete this workspace's container, its home and cache volumes, and ALL files in ./workspace? [y/N]")]
+[confirm("Delete this workspace's container, volumes (home, cache, and agent if configured), and ALL files in ./workspace? [y/N]")]
 reset-workspace:
     docker compose down -v
     mkdir -p workspace
