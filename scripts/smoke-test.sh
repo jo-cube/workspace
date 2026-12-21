@@ -180,26 +180,29 @@ EOF
 }
 
 test_code_auth() {
-  local img="$1" file_hash env_hash scenario credential expected rejected cid
+  local img="$1" file_hash env_hash scenario credential expected rejected cid override log
   header "Testing: code credential precedence"
   # Fixed, non-secret Argon2 fixtures for "file-hash" and "env-hash".
   file_hash="\$argon2id\$v=19\$m=65536,t=3,p=4\$aa3EIv12DYoR3LSkMRHc7Q\$GNNVar+4bNfOcaO1epPzHVanca+fBxisYS6VQD6Vfkg"
   env_hash="\$argon2id\$v=19\$m=65536,t=3,p=4\$hpfJRzUYAbwgFwRwNzUJfQ\$pi9cxjPVzz3I6ujlPBw88yP3h2hxeFvjH3XvzhFGJIc"
-  for scenario in file environment file-hash environment-hash token; do
+  for scenario in file environment hash-from-file hash-from-environment token; do
     printf "%s\n" "PASSWORD='file-password'" > "$SMOKE_DIR/auth.env"
     credential=PASSWORD=
     expected=file-password
     rejected=incorrect
+    override=
     case "$scenario" in
       environment) credential=PASSWORD=env-password; expected=env-password; rejected=file-password ;;
-      file-hash | environment-hash)
+      hash-from-file | hash-from-environment)
         printf "HASHED_PASSWORD='%s'\n" "$file_hash" >> "$SMOKE_DIR/auth.env"
         credential=PASSWORD=env-password; expected=file-hash; rejected=env-password
-        if [ "$scenario" = environment-hash ]; then
+        override='workspace: for code-server, HASHED_PASSWORD (config file) overrides PASSWORD (container environment)'
+        if [ "$scenario" = hash-from-environment ]; then
           credential="HASHED_PASSWORD=$env_hash"; expected=env-hash; rejected=file-hash
+          override='workspace: for code-server, HASHED_PASSWORD (container environment) overrides PASSWORD (config file)'
         fi
         ;;
-      token) : > "$SMOKE_DIR/auth.env"; credential=JUPYTER_TOKEN=only-token; expected=only-token ;;
+      token) echo MCP_TOKEN= > "$SMOKE_DIR/auth.env"; credential=JUPYTER_TOKEN=only-token; expected=only-token ;;
     esac
     cid="$(docker create --label "$SMOKE_LABEL" -e "$credential" \
       -e WORKSPACE_CONFIG_FILE=/etc/workspace-test.env "$img")"
@@ -208,7 +211,18 @@ test_code_auth() {
     if wait_for_url "$cid" http://127.0.0.1:8080/code/login && check_code_login "$cid" "$expected" "$rejected"; then
       pass "code-server accepts the intended $scenario credential and rejects the alternative"
     else
-      fail "code-server $scenario credential precedence" "$(docker logs "$cid" 2>&1)"
+      fail "code-server $scenario credential precedence"
+    fi
+    # Check raw output. Never print it on failure, even through the usual redaction.
+    log="$(docker logs "$cid" 2>&1)"
+    if grep -qE '(file|env)-(password|hash)|only-token|argon2id|workspace-test\.env' <<< "$log"; then
+      fail "startup logged a credential or config path ($scenario)"
+    elif [ "$(grep -F 'workspace: MCP is ' <<< "$log")" = 'workspace: MCP is off: MCP_TOKEN is unset or empty' ] &&
+      [ "$(grep '^workspace: .*HASHED_PASSWORD' <<< "$log")" = "$override" ] &&
+      docker exec "$cid" test ! -s /run/workspace/notice; then
+      pass "startup reports login overrides and inactive MCP without warnings ($scenario)"
+    else
+      fail "startup diagnostics for $scenario"
     fi
     if [ "$scenario" = file ]; then
       if docker exec "$cid" sh -eu -c '
@@ -236,7 +250,7 @@ test_code_auth() {
       ' sh "$expected"; then
         pass "code-server marks the login cookie Secure only behind HTTPS"
       else
-        fail "code-server Secure login cookie" "$(docker logs "$cid" 2>&1)"
+        fail "code-server Secure login cookie"
       fi
     fi
     docker rm -f "$cid" >/dev/null

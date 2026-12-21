@@ -6,7 +6,7 @@
 #   access         login, localhost, open, or closed
 #   app.env        environment for the browser applications, with their credentials; readable by root only
 #   jupyter-token  generated Jupyter token when HASHED_PASSWORD is set without JUPYTER_TOKEN; readable by root only
-#   notice         why the port is closed, MCP is off, or it leaves out a folder; empty otherwise
+#   notice         launcher warnings about a closed port, MCP startup failure or skipped folders
 #   mcp, mcp-*     exist only if MCP is on; see decide-mcp.sh
 env_password="${PASSWORD:-}"
 env_hashed_password="${HASHED_PASSWORD:-}"
@@ -21,7 +21,7 @@ bind_address="${WORKSPACE_BIND_ADDRESS:-}"
 
 config_file="${WORKSPACE_CONFIG_FILE:-/etc/workspace/config.env}"
 if [ -n "${WORKSPACE_CONFIG_FILE:-}" ] && [ ! -r "$config_file" ]; then
-  echo "WORKSPACE_CONFIG_FILE is not readable: $config_file" >&2
+  echo "workspace: WORKSPACE_CONFIG_FILE is not readable" >&2
   exit 1
 fi
 if [ -r "$config_file" ]; then
@@ -50,6 +50,13 @@ generated_token=
 if [ -n "$PASSWORD$HASHED_PASSWORD$JUPYTER_TOKEN" ]; then
   WORKSPACE_ACCESS=login
   echo "workspace: port 8080 is open; the browser applications require a login"
+  if [ "${ENABLE_CODE:-}" = true ] && [ -n "$HASHED_PASSWORD" ] && [ -n "$PASSWORD" ]; then
+    login_source() {
+      if [ -n "$1" ]; then echo 'container environment'; else echo 'config file'; fi
+    }
+    printf 'workspace: for code-server, HASHED_PASSWORD (%s) overrides PASSWORD (%s)\n' \
+      "$(login_source "$env_hashed_password")" "$(login_source "$env_password")"
+  fi
   if [ -z "$PASSWORD$HASHED_PASSWORD" ]; then
     PASSWORD="$JUPYTER_TOKEN"
   elif [ -z "$JUPYTER_TOKEN" ] && [ -z "$HASHED_PASSWORD" ]; then
@@ -94,6 +101,8 @@ if [ -n "$MCP_TOKEN" ]; then
     WORKSPACE_ALLOW_PORT_SCRIPTS="${env_allow_port_scripts:-${WORKSPACE_ALLOW_PORT_SCRIPTS:-}}" \
     MCP_TOKEN="$MCP_TOKEN" /scripts/decide-mcp.sh "$config_file" ||
     echo "workspace: MCP is off: its startup check failed" | tee -a /run/workspace/notice >&2
+elif [ -x /usr/local/libexec/workspace-mcp ]; then
+  echo "workspace: MCP is off: MCP_TOKEN is unset or empty"
 fi
 unset MCP_TOKEN
 umask 077

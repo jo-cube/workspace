@@ -35,8 +35,9 @@ even behind a proxy. The agent can try passwords from inside the container.
 
 Look for `MCP is on at /mcp` in the latest startup log. Press Ctrl+C
 to stop following the log. If you see `MCP is off:`, read the reason on
-that line. The other services can still start. `just start` also shows
-startup warnings. A healthy editor alone doesn't prove MCP is on.
+that line. `MCP_TOKEN is unset or empty` is normal and only appears in the
+log. If MCP can't start with a supplied token, `just start` also shows the
+reason. A healthy editor alone doesn't prove MCP is on.
 
 [Connect a client](mcp-clients.md) in the same shell. Ask it to use the
 workspace's `run` tool for `id -un && pwd`. Expect `agent` and

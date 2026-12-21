@@ -62,8 +62,11 @@ and no Jupyter token, startup generates a fresh token each time. In `full`,
 read it in the editor terminal with `sudo cat /run/workspace/jupyter-token`.
 Set `JUPYTER_TOKEN` yourself if sudo is disabled.
 
-An existing hash in code-server's own `config.yaml` can also override a
-plaintext password. Remove stale hashes when changing how you log in.
+With the editor enabled and both password settings non-empty, the startup
+log names the source of each and says which wins. Startup doesn't inspect
+code-server's own `config.yaml`. A hash there can also override a plaintext
+password. Remove stale hashes when changing how you log in.
+
 The Jupyter service passes the effective token as an application argument
 inside the process, overriding Jupyter's own token configuration.
 
