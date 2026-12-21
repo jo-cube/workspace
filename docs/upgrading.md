@@ -14,6 +14,20 @@ Updating your checkout leaves the running image unchanged. Check the
 - **Enterprise image.** [Update the base pin](../templates/enterprise/docs/configuration.md#pin-the-base-image)
   and rebuild your overlay.
 
+**Go downloads on `platform` and `full`.** A fresh cache needs no action.
+An existing `/cache` volume hides the image's directories and may still
+contain files owned by root. If `go get` reports `permission denied` under
+`/cache/go/pkg/mod` or `/cache/go/pkg/sumdb`, stop Go commands using that
+cache. In the editor terminal as `dev`, rename just `pkg`. Choose another
+backup name if `pkg.old` already exists.
+
+```sh
+mv -nT /cache/go/pkg /cache/go/pkg.old
+```
+
+Retry the Go command. Go recreates `pkg` and downloads the modules it needs.
+The old data stays in `pkg.old` and programs in `/cache/go/bin` stay in place.
+
 ## From v2.0.0 to v2.1.0
 
 The new [MCP server](mcp.md) is off by default. Existing logins continue
