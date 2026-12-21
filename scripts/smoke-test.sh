@@ -773,7 +773,8 @@ test_overlay_hooks() {
   printf '%s\n' 'redir /health /shadowed' 'handle /code/healthz {' 'respond "shadowed"' '}' \
     > "$SMOKE_DIR/shadow.caddy"
   cid="$(docker create --label "$SMOKE_LABEL" --health-interval 1s --health-start-period 60s \
-    --health-retries 1 -e WORKSPACE_BIND_ADDRESS=127.0.0.1 "$SMOKE_OVERLAY_IMAGE")"
+    --health-retries 1 -e WORKSPACE_BIND_ADDRESS=127.0.0.1 \
+    -e WORKSPACE_CONFIG_FILE=/run/hello-config/config.env "$SMOKE_OVERLAY_IMAGE")"
   docker cp "$SMOKE_DIR/shadow.caddy" "$cid:/etc/caddy/conf.d/shadow.caddy"
   docker start "$cid" >/dev/null
   if wait_for_health "$cid"; then
@@ -788,6 +789,11 @@ test_overlay_hooks() {
     pass "startup step runs once, before every service"
   else
     fail "startup step runs once, before every service" "$log"
+  fi
+  if docker exec "$cid" sh -ec '. /run/workspace/app.env; test "$PAGER" = cat'; then
+    pass "access reads the config file written by the startup step"
+  else
+    fail "access reads the config file written by the startup step"
   fi
   # The service replies with the message that the startup step wrote.
   if [ "$(docker exec "$cid" curl --noproxy '*' -fsS --max-time 5 http://127.0.0.1:8080/hello)" = "hello from the overlay" ]; then

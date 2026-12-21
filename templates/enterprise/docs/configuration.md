@@ -107,7 +107,8 @@ in `runtime-config/config.env`. Treat this file as a root script. After
 editing, run `docker compose restart workspace`. Use `secrets/` for
 file-based secrets and point clients at their paths under `/secrets`.
 In production supply these mounts or environment variables through your
-platform's secret store.
+platform's secret store. An overlay can also [generate the settings file at startup](https://github.com/jo-cube/workspace/blob/main/docs/settings.md#generate-settings-at-startup)
+from a source the workload cannot change.
 
 Check [all settings](https://github.com/jo-cube/workspace/blob/main/docs/settings.md) and
 [who can reach the port](https://github.com/jo-cube/workspace/blob/main/docs/architecture.md#startup-rule).

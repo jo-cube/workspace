@@ -20,11 +20,33 @@ They exclude its contents and `.env` from Git and the build context.
 `just start` can leave an unchanged container running after a file edit.
 
 **Treat `config.env` as a root script.** Startup sources it as root.
-Allow only trusted writers. Use one shell assignment per line and single
-quotes around literal values, especially hashes containing `$`. Use an
-absolute path for a custom mount. Keep credentials out of the image, Git,
-commands and logs. People with access to Docker can inspect container
-environment variables.
+Allow only trusted writers. Use one shell assignment per line. Single
+quotes protect literal values such as hashes containing `$`, provided the
+value contains no single quote. Use an absolute path for a custom mount.
+Keep credentials out of the image, Git, commands and logs. People with
+access to Docker can inspect container environment variables.
+
+### Generate settings at startup
+
+Set `WORKSPACE_CONFIG_FILE=/run/login/config.env` in the **container
+environment**. Have an executable [overlay step](architecture.md#startup-step)
+such as `/etc/cont-init.d/50-login` write that file. On each start,
+[`access`](../config/s6/access/) waits for all `cont-init.d` steps to finish,
+then runs [`decide-access.sh`](../scripts/decide-access.sh) to read the file
+once. The built-in services wait for `access`.
+
+Only trusted writers may change the generator, the file or its upstream
+data. Even a root-only file is unsafe if the workload or an MCP agent can
+write to the source store. An agent could plant a `HASHED_PASSWORD` there
+and take over the editor on the next start.
+
+- Fetch with a short timeout. Validate required values and allow only
+  expected names. Use a shell quoting function for each value. Keep tracing
+  off. Keep credentials for the store out of the [browser environment](#services).
+- Write a fresh file with mode `0600` in a root-owned directory with mode
+  `0700`. Rename it into place in that directory. On any failure, exit
+  nonzero so startup stops. Never fall back to an old file. An explicit
+  path must be readable, but even an empty file passes that check.
 
 ## Image and port
 

@@ -200,6 +200,9 @@ echo "hello from the overlay" > /run/hello/message
 ```
 
 Steps run at every container start, so they must be safe to repeat.
+To [generate settings at startup](settings.md#generate-settings-at-startup),
+use a step here. A separate service that waits only for `base` can start
+alongside [`access`](../config/s6/access/).
 
 - **A failing step stops the container.** The remaining steps still run, then
   the container exits with status 1 and no service starts. If the workspace can

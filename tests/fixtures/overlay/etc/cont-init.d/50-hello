@@ -2,3 +2,7 @@
 set -eu
 mkdir -p /run/hello
 echo "hello from the overlay" > /run/hello/message
+
+umask 077
+mkdir -p /run/hello-config
+echo 'PAGER=cat' > /run/hello-config/config.env
