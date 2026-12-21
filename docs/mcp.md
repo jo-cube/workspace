@@ -53,8 +53,12 @@ files from persistent storage.
 - **Network.** The agent reaches whatever the container reaches, including
   internal services. It can send out anything it can read. It does not need your
   logins to use a service that trusts the container's network.
-- **An identity that the platform gives to the container** over the network, such
-  as a cloud metadata address. Ask for a container without one.
+- **Workload identity.** The agent can reach cloud metadata and services on
+  `127.0.0.1` that the platform exposes to the container. A local service
+  discovery agent may act as the workload for any caller on loopback,
+  without a credential. Ask the platform operator to remove unused identities
+  and require credentials the agent can't read. Keep MCP off if you can't
+  trust the agent with the access that remains.
 - **Programs you start on a port without a login**, such as a development server, a
   debugger, or a database. The agent can connect to them. **Through a debugger, for example
   `node --inspect`, it can run code as you and then become root.** Switch MCP off, or do not
