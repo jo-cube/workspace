@@ -35,7 +35,8 @@ ARG GRPCURL_VERSION=1.9.4
 # grpcurl 1.9.4 requires x/net v0.58.0, affected by GO-2026-6610, GO-2026-7051, and
 # GO-2026-7052. Remove this override when a release requires v0.64.0 or newer.
 ARG GRPCURL_NET_VERSION=v0.64.0
-RUN --mount=type=cache,target=/cache/go/pkg/mod,sharing=locked \
+# Mount all of GOPATH so root creates pkg/mod and pkg/sumdb only in the build cache.
+RUN --mount=type=cache,target=/cache/go,sharing=locked \
     --mount=type=cache,target=/home/dev/.cache/go-build,sharing=locked \
     set -eux; \
     GOBIN=/usr/local/bin go install github.com/tomnomnom/gron@v${GRON_VERSION}; \

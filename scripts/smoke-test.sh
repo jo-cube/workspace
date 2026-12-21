@@ -939,7 +939,14 @@ EOF
   '
   run_check "$img" "npm executes" "mkdir /tmp/npm-smoke && cd /tmp/npm-smoke && npm init --yes >/dev/null && node -e 'if (require(\"./package.json\").name !== \"npm-smoke\") process.exit(1)'"
   run_check "$img" "Kotlin executes" "kotlin -e 'check(2 + 2 == 4)'"
-  run_check "$img" "Go executes" "printf 'package main\nfunc main() {}\n' >/tmp/main.go && go run /tmp/main.go"
+  run_check "$img" "Go runs and dev can write the module and checksum caches" '
+    set -eu
+    mkdir -p /cache/go/pkg/mod /cache/go/pkg/sumdb/sum.golang.org
+    : > /cache/go/pkg/mod/write-test
+    : >> /cache/go/pkg/sumdb/sum.golang.org/latest
+    printf "package main\nfunc main() {}\n" >/tmp/main.go
+    go run /tmp/main.go
+  '
   run_check "$img" "Rust executes" "printf 'fn main() { assert_eq!(2 + 2, 4); }\n' >/tmp/main.rs && rustc /tmp/main.rs -o /tmp/main && /tmp/main"
   run_check "$img" "Node executes" "node -e 'if (2 + 2 !== 4) process.exit(1)'"
 
@@ -953,6 +960,18 @@ test_full() {
   img="$(image_for full)"
   header "Testing: full"
   check_image_labels "$img"
+  run_check "$img" "dev can fetch a verified Go module with the default caches" '
+    set -eux
+    cd "$(mktemp -d)"
+    go mod init example.com/x
+    test "$(go env GOPATH)" = /cache/go
+    test "$(go env GOMODCACHE)" = /cache/go/pkg/mod
+    test "$(go env GOSUMDB)" = sum.golang.org
+    timeout 90s go get golang.org/x/text@v0.21.0
+    latest=/cache/go/pkg/sumdb/sum.golang.org/latest
+    test -s "$latest"
+    test -w "$latest"
+  '
   run_version "$img" "Trivy" trivy --version
   run_check "$img" "Hyperfine executes and exports JSON v2" "hyperfine --runs 2 --export-json /tmp/hyperfine.json true && jq -e '.schema_version == 2 and (.results[0].measurements | length) == 2 and .results[0].summary.time_wall_clock.count == 2' /tmp/hyperfine.json"
 

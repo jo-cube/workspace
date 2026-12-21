@@ -63,7 +63,7 @@ USER root
 ARG GONB_VERSION=v0.11.5
 ARG GO_TOOLS_VERSION=v0.52.0
 ARG GOPLS_VERSION=v0.24.0
-RUN --mount=type=cache,target=/cache/go/pkg/mod,sharing=locked \
+RUN --mount=type=cache,target=/cache/go,sharing=locked \
     --mount=type=cache,target=/home/dev/.cache/go-build,sharing=locked,uid=1000,gid=1000 \
     set -eux; \
     GOBIN=/usr/local/bin go install github.com/janpfeifer/gonb@${GONB_VERSION}; \
@@ -101,7 +101,7 @@ RUN set -eux; \
 
 # gitleaks
 ARG GITLEAKS_VERSION=8.30.1
-RUN --mount=type=cache,target=/cache/go/pkg/mod,sharing=locked \
+RUN --mount=type=cache,target=/cache/go,sharing=locked \
     --mount=type=cache,target=/home/dev/.cache/go-build,sharing=locked \
     GOBIN=/usr/local/bin go install github.com/zricethezav/gitleaks/v8@v${GITLEAKS_VERSION}
 
