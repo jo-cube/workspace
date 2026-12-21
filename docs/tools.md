@@ -102,25 +102,47 @@ for changes to JSON output.
 
 ## Logins that open a browser
 
-The container has no browser. In the editor's terminal, programs that respect `BROWSER`
-open the address in yours. Elsewhere, the bundled `xdg-open` prints the address on standard error. If you
-install the package `xdg-utils` in your own image, it replaces our `xdg-open`.
+Start the CLI in the editor terminal. Keep login links, callbacks and codes
+out of chat, logs and shell history. If you don't trust an agent with
+access, **stop**. An [MCP agent can take the callback port first](mcp.md#forwarded-ports).
+[Switch MCP off](mcp.md#switch-it-on-and-off) or ask the operator to do so
+before starting a fresh login.
 
-A login that ends by redirecting the browser to `localhost` does not come back to the
-container by itself, because `localhost` is then your laptop. The browser shows an error, but
-its address bar has what the program waits for, such as
-`http://localhost:8123/callback?code=abc&state=xyz`. Treat the real URL like a
-secret. First confirm that your program owns the callback port. If you
-don't trust the agent, switch MCP off before logging in.
+**No browser tab?** Open the login link shown in the terminal. Some CLIs use
+the editor's `BROWSER` directly. The bundled `xdg-open` tries it for HTTP and
+HTTPS links and prints the address in the terminal even when the CLI hides
+standard error. Installing `xdg-utils` replaces this opener. If there's no
+link either, cancel and check the CLI's help for a device code or an option
+to print the link.
 
-- Open the same path and query on the workspace host, for example
-  `https://<workspace>/code/proxy/8123/callback?code=abc&state=xyz`.
-- Or paste the address as the quoted argument to `curl` in a second
-  editor terminal. Keep it out of shared logs and shell history.
+**Browser stuck at `localhost` or `127.0.0.1` after sign-in?** Your browser
+sent the callback to your computer while the CLI is waiting inside the
+workspace. Leave the CLI running. When the login link includes a loopback
+`redirect_uri` with a port, `xdg-open` suggests the editor's proxy path.
+If [`CS_DISABLE_PROXY=1`](settings.md#services), this route is disabled.
+Use a device code if available.
 
-Then check in the first terminal that the program itself reports the login as done. With
-[MCP](mcp.md#forwarded-ports) on, the agent can listen on the port first and answer in the
-program's place. A page that says "done" proves nothing.
+1. In a second editor terminal, check the listener. Replace `3001` with
+   the port in the failed callback address.
+
+   ```bash
+   lsof -nP -iTCP:3001 -sTCP:LISTEN
+   ```
+
+   Check the command and PID on the `LISTEN` line. **Stop if you can't
+   confirm that your CLI owns the listener.**
+
+2. In the browser address bar, replace the callback's scheme, host and
+   port with the workspace's HTTPS address and `/code/proxy/<port>`.
+   Keep the path and query exactly as shown, including escapes like `%2F`.
+
+   ```text
+   http://localhost:3001/callback?code=a%2Fb&state=c
+   https://workspace.example/code/proxy/3001/callback?code=a%2Fb&state=c
+   ```
+
+3. Open the edited address. Confirm that the CLI in the **first terminal**
+   reports success. A browser page alone can't tell you which process answered.
 
 Some programs have a variant with a code, which needs no port.
 
