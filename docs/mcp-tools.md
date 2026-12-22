@@ -20,7 +20,7 @@ the job alive even when the shell exits.
 
 | Limit | Value |
 | --- | --- |
-| Wait per call | 0–50 seconds. Default 50 for `run` and 0 for `output` |
+| Wait per call | `wait_seconds` is clamped to 0 through [`MCP_MAX_WAIT_SECONDS`](settings.md#mcp-access). Defaults to that cap for `run` and 0 for `output` |
 | Time per job | 1 hour by default, up to 24 hours |
 | Output | 24,000 bytes per read. `run` skips the middle of long output. The server stops a job above 50 MiB |
 | History | Up to 100 finished jobs and 500 MiB of finished output. Restarting the server ends jobs and clears history |

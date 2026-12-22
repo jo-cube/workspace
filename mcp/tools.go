@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -25,7 +26,7 @@ import (
 var imageVersion = "dev" // set by the linker when building the image
 
 const (
-	maxWait     = 50 * time.Second // some clients give up after 60 s
+	defaultWait = 50 // some clients give up after 60 s
 	maxReply    = 24_000
 	headReply   = 8_000
 	defaultTime = time.Hour
@@ -37,14 +38,14 @@ type runInput struct {
 	Command     string `json:"command" jsonschema:"Command line for bash. Pipes, &&, heredocs and several lines work."`
 	Cwd         string `json:"cwd,omitempty" jsonschema:"Directory to run in, absolute or relative to /workspace/agent. Default: /workspace/agent."`
 	Input       string `json:"input,omitempty" jsonschema:"Text for the command's standard input. Default: empty."`
-	WaitSeconds *int   `json:"wait_seconds,omitempty" jsonschema:"How long to wait for the result, 0 to 50. Default: 50. Use a small number to start a server."`
+	WaitSeconds *int   `json:"wait_seconds,omitempty"`
 	TimeLimit   int    `json:"time_limit_seconds,omitempty" jsonschema:"Stop the command after this many seconds, at most 86400 (24 h). Default: 3600 (1 h)."`
 }
 
 type outputInput struct {
 	Job         string `json:"job,omitempty" jsonschema:"Job id. Leave it out to list all jobs."`
 	Offset      *int64 `json:"offset,omitempty" jsonschema:"Byte to start from; negative counts from the end, such as -2000 for the last 2000 bytes. Default: where your last read of this job ended."`
-	WaitSeconds int    `json:"wait_seconds,omitempty" jsonschema:"Wait up to this long for the job to end, 0 to 50. Default: 0."`
+	WaitSeconds int    `json:"wait_seconds,omitempty"`
 }
 
 type stopInput struct {
@@ -75,9 +76,20 @@ func schema[T any]() *jsonschema.Schema {
 	return s
 }
 
+// Advertise the effective wait without rejecting clients that still send 50.
+func waitSchema[T any](description string) *jsonschema.Schema {
+	s := schema[T]()
+	s.Properties["wait_seconds"].Description = description
+	return s
+}
+
 func newServer(js *jobs, files *transfers, structured bool) *mcp.Server {
+	maxWait, err := strconv.Atoi(os.Getenv("MCP_MAX_WAIT_SECONDS"))
+	if err != nil || maxWait < 1 || maxWait > defaultWait {
+		maxWait = defaultWait
+	}
 	server := mcp.NewServer(&mcp.Implementation{Name: "workspace", Version: imageVersion}, &mcp.ServerOptions{
-		Instructions: instructions(),
+		Instructions: instructions(maxWait),
 		Capabilities: &mcp.ServerCapabilities{Tools: &mcp.ToolCapabilities{}},
 	})
 	yes, no := true, false
@@ -96,6 +108,7 @@ func newServer(js *jobs, files *transfers, structured bool) *mcp.Server {
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name:         "run",
+		InputSchema:  waitSchema[runInput](fmt.Sprintf("How long to wait for the result, 0 to %d. Default: %d. Use a small number to start a server.", maxWait, maxWait)),
 		OutputSchema: runSchema,
 		Description: "Run a shell command in the workspace. Returns its output (stdout and stderr together) and exit code. " +
 			"If it takes longer than wait_seconds, it goes on as a job and you get a job id for 'output' and 'stop'. " +
@@ -117,15 +130,16 @@ func newServer(js *jobs, files *transfers, structured bool) *mcp.Server {
 		}
 		wait := maxWait
 		if in.WaitSeconds != nil {
-			wait = waitTime(*in.WaitSeconds)
+			wait = *in.WaitSeconds
 		}
 		j, err := js.start(in.Command, cwd, in.Input, limit)
 		if err != nil {
 			return nil, nil, err
 		}
-		if j.wait(ctx, j.exited, wait) {
+		deadline := time.Now().Add(time.Duration(maxWait) * time.Second)
+		if j.wait(ctx, j.exited, waitTime(wait, maxWait)) {
 			// Usually everything has ended with the command; otherwise let its last output arrive.
-			j.wait(ctx, j.done, 200*time.Millisecond)
+			j.wait(ctx, j.done, min(200*time.Millisecond, time.Until(deadline)))
 		}
 		read := j.read(nil, true)
 		return jobReply(read.text(true), read)
@@ -133,6 +147,7 @@ func newServer(js *jobs, files *transfers, structured bool) *mcp.Server {
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name:         "output",
+		InputSchema:  waitSchema[outputInput](fmt.Sprintf("Wait up to this long for the job to end, 0 to %d. Default: 0.", maxWait)),
 		OutputSchema: outputSchema,
 		Description: "Read the output of a job and see whether it still runs. Without a job id, list all jobs. " +
 			"Each call returns up to 24 kB and continues where the last one ended.",
@@ -150,7 +165,7 @@ func newServer(js *jobs, files *transfers, structured bool) *mcp.Server {
 		if err != nil {
 			return nil, nil, err
 		}
-		j.wait(ctx, j.done, waitTime(in.WaitSeconds))
+		j.wait(ctx, j.done, waitTime(in.WaitSeconds, maxWait))
 		read := j.read(in.Offset, false)
 		if read.ReadError != "" {
 			return nil, nil, errors.New(read.ReadError)
@@ -225,7 +240,7 @@ func newServer(js *jobs, files *transfers, structured bool) *mcp.Server {
 	return server
 }
 
-func instructions() string {
+func instructions(maxWait int) string {
 	var found []string
 	for _, tool := range []string{"git", "gh", "jq", "yq", "rg", "fd", "make", "just", "tmux", "python3", "uv", "node", "npm", "java", "gradle",
 		"kotlin", "go", "cargo", "cc", "duckdb", "sqlite3", "psql", "redis-cli", "kcat", "kubectl", "helm", "curl", "xh", "grpcurl", "oha", "ganda"} {
@@ -237,13 +252,17 @@ func instructions() string {
 	if open := usableFolders(); len(open) > 0 {
 		extra = "The owner also opened these folders to you: " + strings.Join(open, ", ") + ". "
 	}
+	wait := fmt.Sprintf("%d seconds", maxWait)
+	if maxWait == 1 {
+		wait = "1 second"
+	}
 	return "You work in a Linux container, as the user agent without root. Your folder is " + agentFolder + ": keep all your work there; " +
 		"it is kept across restarts, and the owner sees it. Your home directory is " + agentHome + ". " +
 		extra +
 		"You cannot read the owner's other files, and /tmp is closed to you: use $TMPDIR. " +
 		"Install tools with uv tool install, npm install -g, go install, or cargo install: they go to your home directory and are on your PATH, " +
 		"as is " + agentHome + "/.local/bin for other programs. " +
-		"Commands that take longer than 50 seconds become jobs; see 'run'. " +
+		"Commands that take longer than " + wait + " become jobs; see 'run'. " +
 		"A file that the owner made may be read-only for you; work on a copy. " +
 		"Tools in this image: " + strings.Join(found, ", ") + "."
 }
@@ -281,8 +300,8 @@ func resolve(path string) string {
 	return filepath.Clean(path)
 }
 
-func waitTime(seconds int) time.Duration {
-	return min(max(time.Duration(seconds)*time.Second, 0), maxWait)
+func waitTime(seconds, maxWait int) time.Duration {
+	return time.Duration(min(max(seconds, 0), maxWait)) * time.Second
 }
 
 func shorten(text string, max int) string {

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -257,6 +258,29 @@ func TestJobs(t *testing.T) {
 		t.Error(lost)
 	}
 	expect(start("setsid sleep 60 & kill -STOP $PPID; sleep 60", "", time.Second), 20*time.Second, "time limit of 1s", "", "time_limit")
+
+	// A cancelled call stops waiting. Its command continues to completion.
+	ctx, cancel := context.WithCancel(t.Context())
+	cancelled := make(chan error, 1)
+	go func() {
+		_, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "run", Arguments: map[string]any{"command": "sleep 0.5; echo survived"}})
+		cancelled <- err
+	}()
+	defer cancel()
+	var pending *job
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
+		list := js.all()
+		last := list[len(list)-1]
+		if last.command == "sleep 0.5; echo survived" {
+			pending = last
+			break
+		}
+	}
+	cancel()
+	if err := <-cancelled; err == nil || pending == nil {
+		t.Fatalf("cancelled run: %v", err)
+	}
+	expect(pending, 5*time.Second, "exit code 0", "survived", "")
 
 	if got := len(js.all()); got > small.kept+1 {
 		t.Errorf("%d jobs remembered", got)
@@ -711,6 +735,38 @@ func TestProtocolRevisions(t *testing.T) {
 					t.Error(failed)
 				}
 			})
+		}
+	}
+	t.Run("shorter waits", func(t *testing.T) {
+		t.Setenv("MCP_MAX_WAIT_SECONDS", "20")
+		session := connect(t, testServer(t, &jobs{}), "2025-11-25", "")
+		if got := session.InitializeResult().Instructions; !strings.Contains(got, "longer than 20 seconds") {
+			t.Error(got)
+		}
+		tools, err := session.ListTools(t.Context(), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, tool := range tools.Tools {
+			if tool.Name != "run" && tool.Name != "output" {
+				continue
+			}
+			want := "0 to 20. Default: 20."
+			if tool.Name == "output" {
+				want = "0 to 20. Default: 0."
+			}
+			b, _ := json.Marshal(tool.InputSchema)
+			if !strings.Contains(string(b), want) {
+				t.Errorf("%s: %s", tool.Name, b)
+			}
+		}
+	})
+}
+
+func TestWaitTime(t *testing.T) {
+	for seconds, want := range map[int]int{math.MinInt: 0, -1: 0, 0: 0, 1: 1, 20: 20, 50: 20, math.MaxInt: 20} {
+		if got := waitTime(seconds, 20); got != time.Duration(want)*time.Second {
+			t.Errorf("%d: got %s, want %ds", seconds, got, want)
 		}
 	}
 }

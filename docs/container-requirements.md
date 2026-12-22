@@ -23,6 +23,11 @@ For [MCP](mcp.md), pass `Authorization` through on **both** `/mcp` and
 `/mcp/file`. Don't challenge those paths with a browser login. The server
 checks a bearer token or transfer key itself. Allow at least a minute for
 tool requests and longer for [large transfers](mcp-tools.md#move-files).
+For a fixed 30-second proxy timeout, set
+[`MCP_MAX_WAIT_SECONDS=20`](settings.md#mcp-access) to leave room for
+startup and delivery of the reply. This shortens waits for `run` and
+`output` without shortening the job. A disconnected client can miss
+the job ID. Check the job list before repeating a command.
 Check body size limits and restrict outbound network access if needed.
 Don't expose an unprotected fallback route on those paths when MCP is off.
 

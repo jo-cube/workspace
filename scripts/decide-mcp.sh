@@ -3,8 +3,8 @@
 # MCP_TOKEN is set, with the credentials in the environment and the config file as argument.
 #
 # On:  writes the SHA-256 of the token to /run/workspace/mcp, readable by root only.
-#      Also writes the extra folders that the agent may use to mcp-read and mcp-write there, and creates
-#      mcp-port-scripts if WORKSPACE_ALLOW_PORT_SCRIPTS is true.
+#      Also writes the extra folders that the agent may use to mcp-read and mcp-write,
+#      the wait limit to mcp-wait, and creates mcp-port-scripts if WORKSPACE_ALLOW_PORT_SCRIPTS is true.
 # Off: says why in the log and in /run/workspace/notice. The rest of the workspace starts as usual.
 set -eu
 
@@ -62,6 +62,18 @@ MCP_READ_PATHS="$("$server" folders MCP_READ_PATHS "$config_file" 2>/run/workspa
 MCP_WRITE_PATHS="$("$server" folders MCP_WRITE_PATHS "$config_file" 2>>/run/workspace/mcp-notes)" || MCP_WRITE_PATHS=
 printf %s "$MCP_READ_PATHS" > /run/workspace/mcp-read
 printf %s "$MCP_WRITE_PATHS" > /run/workspace/mcp-write
+
+# Compare decimal digits as strings so even a number too large for shell arithmetic is safe.
+wait_seconds="${MCP_MAX_WAIT_SECONDS:-50}"
+wait_seconds="${wait_seconds#"${wait_seconds%%[!0]*}"}"
+case "$wait_seconds" in
+  [1-9] | [1-4][0-9] | 50) ;;
+  *)
+    echo "MCP_MAX_WAIT_SECONDS must be a whole number from 1 to 50. Using 50 seconds." >> /run/workspace/mcp-notes
+    wait_seconds=50
+    ;;
+esac
+printf %s "$wait_seconds" > /run/workspace/mcp-wait
 
 note="$(s6-setuidgid agent env -i HOME="$folder/.home" \
   MCP_READ_PATHS="$MCP_READ_PATHS" MCP_WRITE_PATHS="$MCP_WRITE_PATHS" \

@@ -42,6 +42,7 @@ exec s6-applyuidgid -u 0 -g "$(id -g caddy)" \
     UV_CACHE_DIR="$home/.cache/uv" UV_TOOL_DIR="$home/.local/share/uv/tools" UV_TOOL_BIN_DIR="$home/.local/bin" \
     NPM_CONFIG_PREFIX="$home/.local" GOPATH="$home/go" CARGO_HOME="$home/.cargo" GRADLE_USER_HOME="$home/.gradle" \
     GIT_CEILING_DIRECTORIES=/workspace \
+    MCP_MAX_WAIT_SECONDS="$(cat /run/workspace/mcp-wait)" \
     MCP_READ_PATHS="$(cat /run/workspace/mcp-read)" MCP_WRITE_PATHS="$(cat /run/workspace/mcp-write)" \
     LANG="$LANG" LC_ALL="$LC_ALL" TZ="$TZ" \
     SSL_CERT_FILE="$SSL_CERT_FILE" REQUESTS_CA_BUNDLE="$REQUESTS_CA_BUNDLE" \

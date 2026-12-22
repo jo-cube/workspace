@@ -6,12 +6,13 @@
 #   access         login, localhost, open, or closed
 #   app.env        environment for the browser applications, with their credentials; readable by root only
 #   jupyter-token  generated Jupyter token when HASHED_PASSWORD is set without JUPYTER_TOKEN; readable by root only
-#   notice         launcher warnings about a closed port, MCP startup failure or skipped folders
+#   notice         launcher warnings about a closed port, MCP startup failure or ignored settings
 #   mcp, mcp-*     exist only if MCP is on; see decide-mcp.sh
 env_password="${PASSWORD:-}"
 env_hashed_password="${HASHED_PASSWORD:-}"
 env_jupyter_token="${JUPYTER_TOKEN:-}"
 env_mcp_token="${MCP_TOKEN:-}"
+env_mcp_max_wait_seconds="${MCP_MAX_WAIT_SECONDS:-}"
 env_mcp_read_paths="${MCP_READ_PATHS:-}"
 env_mcp_write_paths="${MCP_WRITE_PATHS:-}"
 env_allow_no_auth="${WORKSPACE_ALLOW_NO_AUTH:-}"
@@ -97,7 +98,8 @@ printf '%s' "${notice:+$notice
 # A failure here must not keep the workspace from starting.
 rm -f /run/workspace/mcp /run/workspace/mcp-*
 if [ -n "$MCP_TOKEN" ]; then
-  MCP_READ_PATHS="${env_mcp_read_paths:-${MCP_READ_PATHS:-}}" MCP_WRITE_PATHS="${env_mcp_write_paths:-${MCP_WRITE_PATHS:-}}" \
+  MCP_MAX_WAIT_SECONDS="${env_mcp_max_wait_seconds:-${MCP_MAX_WAIT_SECONDS:-}}" \
+    MCP_READ_PATHS="${env_mcp_read_paths:-${MCP_READ_PATHS:-}}" MCP_WRITE_PATHS="${env_mcp_write_paths:-${MCP_WRITE_PATHS:-}}" \
     WORKSPACE_ALLOW_PORT_SCRIPTS="${env_allow_port_scripts:-${WORKSPACE_ALLOW_PORT_SCRIPTS:-}}" \
     MCP_TOKEN="$MCP_TOKEN" /scripts/decide-mcp.sh "$config_file" ||
     echo "workspace: MCP is off: its startup check failed" | tee -a /run/workspace/notice >&2

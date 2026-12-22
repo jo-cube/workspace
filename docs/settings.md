@@ -97,6 +97,7 @@ inside the process, overriding Jupyter's own token configuration.
 | Name | Default | Effect |
 | --- | --- | --- |
 | `MCP_TOKEN` | Unset, MCP off | Requests [MCP startup](mcp.md#switch-it-on-and-off). Use a separate random bearer token of at least 32 characters. Allowed characters are ASCII letters, digits and `. _ ~ + / = -` |
+| `MCP_MAX_WAIT_SECONDS` | `50` | Maximum [wait per call](mcp-tools.md#commands-and-jobs), a whole number from 1 to 50. Invalid values give a startup warning and use 50 |
 | `MCP_READ_PATHS` | Empty | Extra [folders](mcp.md#open-more-folders-to-it) to read, separated by colons |
 | `MCP_WRITE_PATHS` | Empty | Extra folders to read and write, separated by colons |
 | `WORKSPACE_ALLOW_PORT_SCRIPTS` | Off | `true` removes the [browser restrictions on forwarded ports](mcp.md#forwarded-ports) while MCP is on. A page there can take over your session |

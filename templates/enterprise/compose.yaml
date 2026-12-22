@@ -22,6 +22,7 @@ services:
       - HASHED_PASSWORD
       - JUPYTER_TOKEN
       - MCP_TOKEN
+      - MCP_MAX_WAIT_SECONDS
       - MCP_READ_PATHS
       - MCP_WRITE_PATHS
       - WORKSPACE_ALLOW_NO_AUTH

@@ -353,7 +353,8 @@ test_mcp() {
   printf '%s\n' "PASSWORD='mcp-password-0123456789'" "MCP_TOKEN='$token'" > "$SMOKE_DIR/config.env"
   mkdir "$SMOKE_DIR/mcp-config" && mv "$SMOKE_DIR/config.env" "$SMOKE_DIR/mcp-config/"
   chmod 0755 "$SMOKE_DIR/mcp-config" && chmod 0644 "$SMOKE_DIR/mcp-config/config.env"
-  printf '%s\n' "MCP_READ_PATHS='/shared:/home/dev:/link'" "MCP_WRITE_PATHS='/fast'" "WORKSPACE_ALLOW_PORT_SCRIPTS='TRUE'" >> "$SMOKE_DIR/mcp-config/config.env"
+  printf '%s\n' MCP_MAX_WAIT_SECONDS=51 "MCP_READ_PATHS='/shared:/home/dev:/link'" "MCP_WRITE_PATHS='/fast'" \
+    "WORKSPACE_ALLOW_PORT_SCRIPTS='TRUE'" >> "$SMOKE_DIR/mcp-config/config.env"
   docker cp "$SMOKE_DIR/mcp-config" "$cid:/etc/workspace"
   mkdir -m 0755 "$SMOKE_DIR/shared" "$SMOKE_DIR/fast"
   echo shared-data > "$SMOKE_DIR/shared/data" && chmod 0666 "$SMOKE_DIR/shared/data"
@@ -384,6 +385,14 @@ $(docker logs "$cid" 2>&1)"
     pass "MCP opens the folders that the owner names, except protected ones"
   else
     fail "MCP opens the folders that the owner names, except protected ones" "$out"
+  fi
+
+  if grep -q 'MCP_MAX_WAIT_SECONDS.*Using 50' <<< "$out" &&
+    docker exec "$cid" grep -q 'MCP_MAX_WAIT_SECONDS.*Using 50' /run/workspace/notice &&
+    docker exec "$cid" grep -qx 50 /run/workspace/mcp-wait; then
+    pass "MCP reports an invalid wait in the log and notice and uses 50"
+  else
+    fail "MCP reports an invalid wait in the log and notice and uses 50"
   fi
 
   set -- -X POST http://127.0.0.1:8080/mcp
@@ -764,7 +773,7 @@ test_enterprise_proxy() {
   cid="$(unset NO_PROXY
     HTTPS_PROXY=http://user:smoke-private@proxy.invalid http_proxy=http://user:smoke-private@proxy.invalid \
       docker run -d --label "$SMOKE_LABEL" -e "MCP_TOKEN=$token" -e PASSWORD=mcp-password-0123456789 \
-        -e HTTP_PROXY=http://container.invalid:8080 -e HTTPS_PROXY -e NO_PROXY \
+        -e MCP_MAX_WAIT_SECONDS=2 -e HTTP_PROXY=http://container.invalid:8080 -e HTTPS_PROXY -e NO_PROXY \
         -e http_proxy -e https_proxy= -e no_proxy=localhost,127.0.0.1 "$SMOKE_ENTERPRISE_IMAGE")"
   wait_for_url "$cid" http://127.0.0.1:8080/health || true
   out="$(docker exec "$cid" curl --noproxy '*' -fsS --max-time 10 -H "Authorization: Bearer $token" \
@@ -775,6 +784,16 @@ test_enterprise_proxy() {
     pass "MCP in the overlay reports the base image version"
   else
     fail "MCP in the overlay reports the base image version" "$out"
+  fi
+  out="$(mcp_call "$cid" "$token" run --structured '
+    .result.structuredContent.job | select(.state == "running" and .elapsed_ms >= 1900) | .id' \
+    --arg command 'sleep 3; echo survived' --argjson wait_seconds 50)"
+  if [ -n "$out" ] && [ "$(mcp_call "$cid" "$token" output --structured '
+    .result.structuredContent | select(.job.state == "finished" and .job.exit_code == 0) | .chunks[0].text' \
+    --arg job "$out" --argjson wait_seconds 50)" = survived ]; then
+    pass "MCP caps a 50 second wait at 2 seconds and the command finishes"
+  else
+    fail "MCP caps a 50 second wait at 2 seconds and the command finishes"
   fi
   out="$(mcp_run "$cid" "$token" '
     test "$HTTP_PROXY" = http://container.invalid:8080 && test "$no_proxy" = localhost,127.0.0.1 &&
