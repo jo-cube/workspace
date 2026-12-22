@@ -980,8 +980,9 @@ test_enterprise_proxy() {
     fail "MCP should advertise only the guide name and skip links and invalid names" "$out"
   fi
   out="$(mcp_call "$cid" "$token" run --structured '
-    .result.structuredContent.job | select(.state == "running" and .elapsed_ms >= 1900) | .id' \
-    --arg command 'sleep 3; echo survived' --argjson wait_seconds 50)"
+    .result.structuredContent.job | select(.state == "running" and .elapsed_ms >= 1900 and .elapsed_ms < 10000) | .id' \
+    --arg command 'until [ -e go-on ]; do sleep 0.1; done; echo survived' --argjson wait_seconds 50)"
+  mcp_run "$cid" "$token" 'touch go-on' >/dev/null
   if [ -n "$out" ] && [ "$(mcp_call "$cid" "$token" output --structured '
     .result.structuredContent | select(.job.state == "finished" and .job.exit_code == 0) | .chunks[0].text' \
     --arg job "$out" --argjson wait_seconds 50)" = survived ]; then
