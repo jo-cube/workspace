@@ -1,64 +1,69 @@
 # Tools
 
-Choose a [flavor](../README.md#images) by the tools you use. The
-[Dockerfiles](../docker/) give the package and version selections for
-this checkout. Run `/scripts/doctor.sh` in the editor terminal to check
-the running container.
+Each [image](../README.md#images) contains the tools of the one before it. The
+versions named here are those of this checkout, and the
+[Dockerfiles](../docker/) have the exact ones. In a running container,
+`/scripts/doctor.sh` checks what is installed and whether the services answer.
 
 ## Core (`code`, `platform`, `full`)
 
-```text
-bash, zsh, tmux, nvim, git, curl, wget, jq, rg, fd, fzf,
-bat, eza, tree, less, direnv, zoxide, starship, shellcheck, shfmt,
-ssh, make, caddy, code-server
-```
+| Purpose | Tools |
+| --- | --- |
+| Shells and terminal | bash, zsh, tmux, starship, direnv, zoxide, fzf |
+| Editors | code-server, nvim |
+| Files and text | rg, fd, bat, eza, tree, less, jq, zip, unzip |
+| Version control and builds | git, make, shellcheck, shfmt |
+| Network | curl, wget, ssh, dig, nc, socat, caddy |
+| Processes and disk | htop, lsof, ss, ncdu |
 
 ## Languages (`platform`, `full`)
 
-```text
-uv, Python 3.15, IPython, ruff, mypy,
-Java 25, Kotlin, Gradle,
-Go 1.27, Rust stable, Node.js 26,
-gcc, libc6-dev, npm, fnm, SDKMAN
-```
+| Language | Included |
+| --- | --- |
+| Python | Python 3.15 with uv, IPython, ruff and mypy |
+| Java and Kotlin | Java 25 (Temurin), Kotlin, Gradle and SDKMAN |
+| Go | Go 1.27 |
+| Rust | Stable toolchain with clippy and rustfmt |
+| JavaScript | Node.js 26 with npm and fnm |
+| C | gcc and libc6-dev |
 
-The image stores Python under `/opt/uv-python`. It pairs Temurin 25
-with Kotlin so Java and Kotlin can target the same JVM in a mixed Gradle
-build. Running Kotlin on a newer JDK doesn't guarantee it can emit that
-bytecode. Check both targets before changing the JDK. Use SDKMAN if a
-project's Gradle wrapper needs another version.
+Python lives in `/opt/uv-python`, outside the home volume. Java and Kotlin are
+paired so that both can target the same JVM in a mixed Gradle build. Kotlin can
+run on a newer JDK than the newest one it can produce bytecode for, so a change
+of the JDK is safe only if both compilers support the target. SDKMAN can
+install another version for a project whose Gradle wrapper needs one.
 
 ## Platform tools (`platform`, `full`)
 
-```text
-kubectl, helm, k9s, stern, kubectx, kubens,
-xh, grpcurl, oha, ganda, gron, websocat,
-psql, redis-cli, duckdb, kcat, mlr, rsync,
-s5cmd, mc, ldb, sst_dump,
-datamash, pv, parallel, gawk,
-gh, lazygit, delta, just, yq
-```
+| Purpose | Tools |
+| --- | --- |
+| Kubernetes | kubectl, helm, k9s, stern, kubectx, kubens |
+| HTTP, gRPC and WebSocket | xh, grpcurl, websocat, oha, ganda |
+| Databases and messaging | psql, redis-cli, duckdb, kcat, ldb, sst_dump |
+| Object storage and files | s5cmd, mc, rsync |
+| Data on the command line | yq, gron, mlr, datamash, gawk, pv, parallel |
+| Git and tasks | gh, lazygit, delta, just |
 
-RocksDB tools are for administration and debugging. Prefer copied or
-checkpointed databases. Use `--try_load_options` and lower-impact secondary
-access where appropriate.
+`ldb` and `sst_dump` are for administering and debugging RocksDB databases. They
+are safest on a copy or a checkpoint. Where that isn't possible,
+`--try_load_options` and access as a secondary instance reduce the impact.
 
 ## Full-only tools
 
-```text
-jupyter-lab,
-bash_kernel, evcxr_jupyter, gonb, goimports, gopls,
-kotlin-jupyter-kernel,
-gdb, strace, ltrace, valgrind, tcpdump, sqlite3,
-trivy, gitleaks, hyperfine
-```
+| Purpose | Tools |
+| --- | --- |
+| Notebooks | jupyter-lab with the kernels bash_kernel, evcxr_jupyter, gonb and kotlin-jupyter-kernel, besides Python |
+| Go helpers for notebooks | goimports, gopls |
+| Debugging and tracing | gdb, strace, ltrace, valgrind, tcpdump |
+| Security scanners | trivy, gitleaks |
+| Others | sqlite3, hyperfine |
 
 ### Try a notebook
 
-Open `/lab` on the workspace host. JupyterLab starts in `/workspace`
-and offers Python, Bash, Rust (Evcxr), Go (GoNB) and Kotlin kernels.
-GoNB uses the compiler. Wrap statements in a function or put `%%` on
-the first line of a cell. This cell should print `4`.
+JupyterLab is at `/lab` and starts in `/workspace`. It offers kernels for
+Python, Bash, Rust (Evcxr), Go (GoNB) and Kotlin. GoNB compiles each cell, so
+statements need to be inside a function or below a first line with `%%`. This
+cell prints `4`:
 
 ```go
 %%
@@ -67,119 +72,140 @@ fmt.Println(2 + 2)
 
 ### If a debugger is refused
 
-`strace`, `ltrace` and `gdb` report "Operation not permitted" when the
-platform keeps programs from tracing each other. `/scripts/doctor.sh` tries
-it as `dev` and shows the result under "Platform limits".
+`strace`, `ltrace` and `gdb` report "Operation not permitted" when the platform
+keeps programs from tracing each other. `/scripts/doctor.sh` tries the system
+call as `dev` and shows the result under "Platform limits".
 
-- **Both work.** The platform isn't the reason. Check that the program runs as
-  `dev`. You can't trace those of other users.
-- **Only starting works.** Start the program under the debugger, for example
-  `strace ./app` instead of `strace -p`.
-- **Neither works.** Debuggers built into a language, such as `node --inspect`
-  or Java's, don't need the system call. Read [what they open to an
-  agent](mcp.md#what-is-not-prevented) first.
+- **Both work.** The platform isn't the reason. The program probably runs as
+  another user, and `dev` can trace only its own.
+- **Only starting works.** The program has to be started by the debugger, for
+  example with `strace ./app` instead of `strace -p`.
+- **Neither works.** Debuggers that are built into a language, such as
+  `node --inspect` or Java's, don't need this system call. They listen on a
+  port, though, and [an agent could connect to it](mcp.md#what-is-not-prevented).
 
-If `SYS_PTRACE` is open to `sudo`, try `sudo` with the debugger. If it's
-missing, `sudo` can't help and only the platform operator can add it. With
-`ptrace_scope` 3 even that has no effect. If starting fails with 0 or 1, the
-operator should check the container's seccomp profile.
+The doctor also reports the capability `SYS_PTRACE`. If it is open to `sudo`,
+running the debugger with `sudo` can help. If it is missing, only the operator
+of the platform can add it. With `ptrace_scope` 3, tracing stays off even with
+the capability. If starting a program fails although `ptrace_scope` is 0 or 1,
+the container's seccomp profile is the likely cause.
 
 ## Utility compatibility
 
-Under the [Kubernetes version policy](https://kubernetes.io/releases/version-skew-policy/),
-kubectl 1.37 supports API servers 1.36–1.38. Helm 4.3 uses Kubernetes 1.37 clients and
-[supports 1.34–1.37](https://helm.sh/docs/topics/version_skew/).
-Choose client versions appropriate to your cluster. The bundled pair's supported
-ranges overlap at 1.36–1.37.
+These notes are about versions that behave differently from earlier ones or
+that depend on a server.
 
-DuckDB 2 reads and writes existing 1.x databases while retaining their storage
-version. New databases default to the 2.0 format and cannot be opened by 1.x.
-Keep backups before upgrading shared databases. Use DuckDB's explicit storage
-version or export/import procedures when exchanging files with older clients.
-Workspace does not migrate files automatically. Review the
-[2.0 migration guide](https://duckdb.org/docs/2.0/operations_manual/migration)
-for SQL and extension changes as well.
+**kubectl and Helm.** Under the
+[Kubernetes version policy](https://kubernetes.io/releases/version-skew-policy/),
+kubectl 1.37 supports API servers from 1.36 to 1.38. Helm 4.3 uses the client
+libraries of Kubernetes 1.37 and [supports 1.34 to 1.37](https://helm.sh/docs/topics/version_skew/).
+Together they cover 1.36 and 1.37. Other clusters may need other client
+versions.
 
-The `mc` command uses [Silo's mcli fork](https://github.com/pgsty/mc).
-Installing it as `mc` preserves `~/.mc` and `MC_*` configuration.
-It retains MinIO/Silo administrative commands that `s5cmd` does not provide.
-`s5cmd` remains useful for bulk object transfers. The fork disables MinIO-operated
-update, SUBNET and telemetry services. Test against your server version. No user configuration is migrated.
+**DuckDB 2** reads and writes databases from 1.x and keeps their storage
+version. New databases use the 2.0 format, which 1.x can't open. If you exchange
+files with older clients, set the storage version explicitly or use export and
+import. Workspace doesn't migrate any files, and a backup is advisable before a
+shared database is upgraded. The [migration guide](https://duckdb.org/docs/2.0/operations_manual/migration)
+also covers changes in SQL and extensions.
 
-The build overrides grpcurl's `x/net` dependency for security fixes.
+**mc** is [Silo's fork of the MinIO client](https://github.com/pgsty/mc),
+installed under the usual name so that `~/.mc` and the `MC_*` variables keep
+working. No existing configuration is migrated. It includes the MinIO and Silo
+administration commands that `s5cmd` lacks, while `s5cmd` remains useful for
+bulk transfers. The update, SUBNET and telemetry services that MinIO operates
+are disabled in the fork. It is worth a test against your server's version.
 
-Hyperfine 2 executes commands directly by default. Shell operators and expansion
-require an explicit shell choice, such as `-S` or `--shell bash`.
-JSON exports use schema version 2. CSV and table-export layouts also changed.
-Update consumers of those formats using the
-[upstream migration notes](https://github.com/sharkdp/hyperfine/releases/tag/v2.0.0).
+**grpcurl** is built with a newer `x/net` than its release asks for, because of
+security fixes.
 
-Stern 1.35 custom templates using `--timestamps` must print `.Timestamp`
-explicitly. `.Message` contains only the message. The built-in `default` and
-`raw` formats are unchanged. Check [Stern's release notes](https://github.com/stern/stern/releases/tag/v1.35.0)
-for changes to JSON output.
+**Hyperfine 2** runs commands directly. Shell operators and expansion need an
+explicit shell, with `-S` or `--shell bash`. JSON exports use schema version 2,
+and the layout of CSV and table exports has changed too. The
+[release notes](https://github.com/sharkdp/hyperfine/releases/tag/v2.0.0) help
+with adapting programs that read these formats.
+
+**Stern 1.35** no longer adds the time to `.Message`. A custom template that is
+used with `--timestamps` has to print `.Timestamp` itself. The built-in formats
+`default` and `raw` are unchanged. The
+[release notes](https://github.com/stern/stern/releases/tag/v1.35.0) describe
+the changes to JSON output.
 
 ## Logins that open a browser
 
-Start the CLI in the editor terminal. Keep login links, callbacks and codes
-out of chat, logs and shell history. If you don't trust an agent with
-access, **stop**. An [MCP agent can take the callback port first](mcp.md#forwarded-ports).
-[Switch MCP off](mcp.md#switch-it-on-and-off) or ask the operator to do so
-before starting a fresh login.
+Many command-line tools sign in by opening a browser and waiting on a local
+port for its answer. In the workspace, the browser runs on another machine than
+the tool, so either step can need some help. These logins work from the
+editor's terminal. The links, the callback address and any codes are secrets
+and don't belong in a chat, a log or the shell history.
 
-**No browser tab?** Open the login link shown in the terminal. Some CLIs use
-the editor's `BROWSER` directly. The bundled `xdg-open` tries it for HTTP and
-HTTPS links and usually prints the address in the terminal even when the CLI
-hides standard error. Without a terminal, the address is always on standard
-error, whatever the browser helper reports. Installing `xdg-utils` replaces
-this opener. If there's no link either, cancel and check the CLI's help for a
-device code or an option to print the link.
+An agent that is connected over MCP can [take the callback port first](mcp.md#forwarded-ports)
+and receive the login. If you don't trust it with that access, have
+[MCP switched off](mcp.md#switch-it-on-and-off) before you start a new login.
 
-**Browser stuck at `localhost` or `127.0.0.1` after sign-in?** Your browser
-sent the callback to your computer while the CLI is waiting inside the
-workspace. Leave the CLI running. When the login link includes a loopback
-`redirect_uri` with a port, `xdg-open` suggests the editor's proxy path.
-If [`CS_DISABLE_PROXY=1`](settings.md#services), this route is disabled.
-Use a device code if available.
+### No page opens
 
-1. In a second editor terminal, check who listens. Replace `3001` with
-   the port in the failed callback address.
+The login link in the terminal can be opened by hand. Some tools use the
+editor's `BROWSER` directly. Others call `xdg-open`, for which the image has a
+small replacement. It tries `BROWSER` for HTTP and HTTPS links and also prints
+the address in the terminal, usually even if the tool hides its error output.
+Without a terminal, the address always goes to standard error. Installing the
+package `xdg-utils` replaces this version.
+
+If no link appears at all, the tool's help may mention a device code or an
+option that prints the link.
+
+### The browser ends at `localhost`
+
+After the sign-in, the browser is sent to `localhost` or `127.0.0.1`. That is
+your computer, while the tool is waiting inside the workspace. The editor can
+forward the callback, as long as the tool is still running. If the login link
+names a local port in its `redirect_uri`, `xdg-open` has already printed the
+path to use. With [`CS_DISABLE_PROXY=1`](settings.md#services) this way is
+closed, and a device code is the alternative.
+
+1. Check in a second terminal who is listening. Here, `3001` stands for the
+   port in the callback address that failed.
 
    ```bash
    ss -ltnp 'sport = :3001'
    ```
 
-   This lists every listener in the container, but names only your own
-   programs. A good line looks like this.
+   The list contains every listener in the container but names only your own
+   programs. A good line looks like this:
 
    ```text
    LISTEN 0 511 127.0.0.1:3001 0.0.0.0:* users:(("node",pid=1234,fd=20))
    ```
 
-   - **Every `LISTEN` line must name your CLI.** If one has no name, stop and
-     cancel the login. It can be the agent's. For a general name like `node`,
-     check `ps -fp 1234`. No line means that the CLI no longer waits.
-   - **One line must show `127.0.0.1:3001`, `0.0.0.0:3001` or `*:3001`,** or
-     `[::ffff:127.0.0.1]:3001` as Java does. The proxy can't reach a CLI that
-     has only `[::1]:3001` or `[::]:3001`. Use a device code.
+   - Every `LISTEN` line has to name your tool. A line without a name can be
+     the agent's, and then the login should be cancelled. For a general name
+     such as `node`, `ps -fp 1234` shows the whole command. If there is no line,
+     the tool has stopped waiting.
+   - One line has to show `127.0.0.1:3001`, `0.0.0.0:3001`, `*:3001`, or
+     `[::ffff:127.0.0.1]:3001`, which Java uses. The editor can't reach a tool
+     that listens only on `[::1]:3001` or `[::]:3001`. Use a device code then.
 
-2. In the browser address bar, replace the callback's scheme, host and
-   port with the workspace's HTTPS address and `/code/proxy/<port>`.
-   Keep the path and query exactly as shown, including escapes like `%2F`.
+2. In the address bar, replace the scheme, host and port of the callback with
+   the HTTPS address of the workspace and `/code/proxy/<port>`. The path and the
+   query stay exactly as they are, including escapes such as `%2F`.
 
    ```text
    http://localhost:3001/callback?code=a%2Fb&state=c
    https://workspace.example/code/proxy/3001/callback?code=a%2Fb&state=c
    ```
 
-3. Open the edited address. Confirm that the CLI in the **first terminal**
-   reports success. A browser page alone can't tell you which process answered.
+3. Open the new address, and check in the first terminal that the tool reports
+   success. The page in the browser doesn't prove which program answered.
 
-Some programs have a variant with a code, which needs no port.
+### Logins without a callback
+
+Some tools offer a variant with a code that needs no port. `gh auth login`
+works this way by itself.
 
 | Program | Command |
-|---------|---------|
+| --- | --- |
 | Azure CLI | `az login --use-device-code` |
 | Google Cloud CLI | `gcloud auth login --no-launch-browser` |
 
-`gh auth login` works with a code by itself. Neither `az` nor `gcloud` is in our images.
+Neither `az` nor `gcloud` is part of our images.

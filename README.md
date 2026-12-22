@@ -51,7 +51,7 @@ There are three images, each building on the one before.
 They are published for Linux on AMD64 and ARM64 as
 `ghcr.io/jo-cube/workspace:<image>-<tag>`. `platform-latest` follows the stable
 releases, and a full version such as `platform-2.1.0` selects a single one. The
-[tool list](docs/tools.md) names everything that is included, and
+[tool list](docs/tools.md) names the tools in each image, and
 [Choose an image](docs/images.md) covers tags and how to verify where an image
 was built.
 
