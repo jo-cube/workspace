@@ -12,7 +12,8 @@ dir=$(mktemp -d)
 cat > "$dir/Probe.java" <<'JAVA'
 class Probe {
     public static void main(String[] args) {
-        System.out.println(System.getProperty("java.io.tmpdir").equals(System.getenv("TMPDIR")));
+        String tmp = System.getProperty("java.io.tmpdir");
+        System.out.println(tmp.equals(System.getenv("TMPDIR")));
     }
 }
 JAVA

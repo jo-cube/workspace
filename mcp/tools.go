@@ -118,7 +118,8 @@ func newServer(js *jobs, files *transfers, structured bool) *mcp.Server {
 		OutputSchema: runSchema,
 		Description: workHere + "Each call starts a fresh login shell. Use it to read files too. " +
 			"Returns a job ID, combined stdout and stderr, and exit code when known. " +
-			"Use wait_seconds=0 for long jobs. Background processes keep the job alive. Use output to wait or read missing bytes, stop to end the job. " + recoverJob + guides,
+			"The job continues past wait_seconds (0 returns immediately). Background processes keep it alive. " +
+			"Use output to wait or read skipped bytes. Use stop to end the job. " + recoverJob + guides,
 		Annotations: &mcp.ToolAnnotations{Title: "Run a command", DestructiveHint: &yes, OpenWorldHint: &yes},
 	}, func(ctx context.Context, req *mcp.CallToolRequest, in runInput) (*mcp.CallToolResult, any, error) {
 		cwd := resolve(in.Cwd)
@@ -197,7 +198,7 @@ func newServer(js *jobs, files *transfers, structured bool) *mcp.Server {
 	mcp.AddTool(server, &mcp.Tool{
 		Name: "write",
 		Description: "Write a text file without shell quoting. Give content for the whole file or old_text and new_text for one edit. " +
-			"The entire request must fit in 8 MiB. For larger files use upload.",
+			"This can replace a read-only file in a writable directory. The request must fit in 8 MiB. For larger files use upload.",
 		Annotations: &mcp.ToolAnnotations{Title: "Write a file", DestructiveHint: &yes, OpenWorldHint: &no},
 	}, func(ctx context.Context, req *mcp.CallToolRequest, in writeInput) (*mcp.CallToolResult, any, error) {
 		path := resolve(in.Path)
@@ -270,7 +271,7 @@ func guideHint() string {
 			continue
 		}
 		file, err := entry.Info()
-		if err == nil && file.Mode().IsRegular() && rootOwned(file) && file.Mode()&0o004 != 0 && file.Size() <= 1500 {
+		if err == nil && file.Mode().IsRegular() && rootOwned(file) && file.Mode()&0o004 != 0 && file.Size() < 1500 {
 			names = append(names, entry.Name())
 		}
 	}
@@ -310,13 +311,13 @@ func imageTools() []string {
 
 func instructions(maxWait int) string {
 	text := workHere + fmt.Sprintf("Each run waits up to %d s. Longer jobs continue. Use output with the job ID to wait or read more. ", maxWait) +
-		recoverJob + "\nThe owner can see your work. Files survive container replacement only on persistent storage. " +
+		recoverJob + "\nThe owner can see your work. Other projects require explicit sharing. Files survive container replacement only on persistent storage. " +
 		"Your home is " + agentHome + ". $HOME/.local/bin is on PATH."
 	if open := usableFolders(); len(open) > 0 {
 		text += " The owner also shared " + strings.Join(open, ", ") + "."
 	}
 	if version := landlockVersion(); version < 3 {
-		text += "\nThis kernel blocks openat2, truncate and io_uring. Keep LD_PRELOAD for compatibility."
+		text += fmt.Sprintf("\nWith Landlock %d, jobs lack openat2, truncate and io_uring. Keep LD_PRELOAD for compatibility.", version)
 		if version == 1 {
 			text += " For cross-directory moves use copies. Stage atomic renames in the destination directory."
 		}
