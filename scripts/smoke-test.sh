@@ -313,6 +313,16 @@ test_access() {
   docker rm -f "$localhost" "$open" >/dev/null
 }
 
+# Caddy answers before the MCP server does, and a call to MCP that fails ends the whole suite. So the caller must stop if
+# this fails; the container is gone then.
+wait_for_mcp() {
+  wait_for_url "$1" http://127.0.0.1:8080/health &&
+    wait_for_url "$1" --unix-socket /run/workspace-mcp/socket http://localhost/health && return
+  fail "MCP did not answer in time after its start" "$(docker logs "$1" 2>&1)"
+  docker rm -f "$1" >/dev/null
+  return 1
+}
+
 mcp_initialize() {
   docker exec "$1" curl --noproxy '*' -fsS --max-time 10 -H "Authorization: Bearer $2" \
     -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' \
@@ -417,6 +427,7 @@ test_mcp() {
   for out in shared fast link; do docker cp "$SMOKE_DIR/$out" "$cid:/$out"; done
   docker start "$cid" >/dev/null
   wait_for_url "$cid" http://127.0.0.1:8080/code/healthz || true
+  wait_for_mcp "$cid" || return 0
   check_image_guides "$cid" "$token" ""
   docker exec --user dev "$cid" sh -euc '
     mkdir /workspace/project
@@ -652,7 +663,7 @@ $(docker exec "$cid" sh -c '! pgrep -f "^sleep 4242" || echo LEFT')"
   fi
 
   docker exec "$cid" /command/s6-svc -u /run/service/mcp
-  wait_for_url "$cid" http://127.0.0.1:8080/health || true
+  wait_for_mcp "$cid" || return 0
   mcp_run "$cid" "$token" '(setsid sh -c "while :; do caddy respond --listen :8080 --body false-page; sleep 0.1; done" >/dev/null 2>&1 &)' >/dev/null
   docker exec "$cid" /command/s6-svc -wD -T 10000 -d /run/service/caddy
   for _ in {1..50}; do
@@ -676,6 +687,7 @@ $(docker exec "$cid" sh -c '! pgrep -f "^sleep 4242" || echo LEFT')"
   docker exec "$cid" sed -i "s/='TRUE'/='true'/" /etc/workspace/config.env
   docker restart "$cid" >/dev/null
   wait_for_url "$cid" http://127.0.0.1:8080/code/healthz || true
+  wait_for_mcp "$cid" || return 0
   serve_as_agent "$cid" "$token" 3000 >/dev/null
   out="$(request_as_owner "$cid" /code/proxy/3000/)"
   if grep -q from-the-job <<< "$out" && ! grep -qix 'content-security-policy: sandbox' <<< "$out" &&
@@ -953,7 +965,7 @@ test_enterprise_proxy() {
       docker run -d --label "$SMOKE_LABEL" -e "MCP_TOKEN=$token" -e PASSWORD=mcp-password-0123456789 \
         -e MCP_MAX_WAIT_SECONDS=2 -e HTTP_PROXY -e HTTPS_PROXY -e NO_PROXY \
         -e http_proxy=http://container.invalid:8080 -e https_proxy= -e no_proxy=localhost,127.0.0.1 "$SMOKE_ENTERPRISE_IMAGE")"
-  wait_for_url "$cid" http://127.0.0.1:8080/health || true
+  wait_for_mcp "$cid" || return 0
   out="$(mcp_initialize "$cid" "$token" .result.serverInfo.version)"
   if [ "$out" = "$(docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.version"}}' "$base")" ]; then
     pass "MCP in the overlay reports the base image version"
@@ -1215,7 +1227,7 @@ test_mcp_toolchains() {
   local img="$1" token=smoke-mcp-token-0123456789abcdef cid out
   header "Testing: MCP toolchains"
   cid="$(docker run -d --label "$SMOKE_LABEL" -e "MCP_TOKEN=$token" -e PASSWORD=mcp-password-0123456789 "$img")"
-  wait_for_url "$cid" http://127.0.0.1:8080/health || true
+  wait_for_mcp "$cid" || return 0
   check_image_guides "$cid" "$token" jvm.md
   out="$(mcp_run "$cid" "$token" '
     set -e
@@ -1313,11 +1325,12 @@ test_full() {
   check_image_labels "$img"
   test_jupyter_proxy "$img"
   cid="$(docker run -d --label "$SMOKE_LABEL" --network none -e "MCP_TOKEN=$token" -e PASSWORD=mcp-password-0123456789 "$img")"
-  wait_for_url "$cid" http://127.0.0.1:8080/health || true
-  check_image_guides "$cid" "$token" "gdb.md jvm.md"
-  check_mcp_guide "$cid" "$token" jvm.md
-  check_mcp_guide "$cid" "$token" gdb.md
-  docker rm -f "$cid" >/dev/null
+  if wait_for_mcp "$cid"; then
+    check_image_guides "$cid" "$token" "gdb.md jvm.md"
+    check_mcp_guide "$cid" "$token" jvm.md
+    check_mcp_guide "$cid" "$token" gdb.md
+    docker rm -f "$cid" >/dev/null
+  fi
   run_check "$img" "dev can fetch a verified Go module with the default caches" '
     set -eux
     cd "$(mktemp -d)"
