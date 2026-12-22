@@ -122,9 +122,9 @@ home and cache data outside the image. Put runtime tools under `/opt` or
 ## Extending the image
 
 A downstream image built `FROM` one of ours adds shell settings, services,
-startup steps, routes and health checks as new files. Leave the inherited
-files in place. Keep your files in a directory that mirrors `/etc`. This
-local example runs a service. Keep MCP off for this TCP example.
+startup steps, routes, health checks and MCP guides as new files. Leave
+the inherited files in place. This local service example mirrors `/etc`.
+Keep MCP off for this TCP example.
 
 ```text
 Dockerfile
@@ -158,6 +158,25 @@ directory for these files. [`tests/fixtures/overlay/`](../tests/fixtures/overlay
 holds the `etc/` files. The smoke test runs them in the template.
 With the image running locally, open `/hello`. You should see
 `hello from the overlay`.
+
+### MCP guides
+
+The server lists guide names from `/usr/local/share/workspace/help/` at
+startup in its instructions and the description of `run`. The agent can
+read a guide with `run` and `/usr/bin/cat`. The server never reads the text.
+
+To teach one local workflow, add a file such as
+`rootfs/usr/local/share/workspace/help/local-check.md` to the enterprise
+template and rebuild. No registration is needed. Use a unique name
+starting with a lowercase ASCII letter, followed by up to 31 lowercase
+ASCII letters, digits or hyphens, then `.md`. If the list exceeds 128 bytes,
+the server points to the directory.
+
+Keep the Markdown under 1,500 bytes. Include only commands that work as
+`agent` in that image. Anyone in the container can read it, so leave out
+secrets. The template sets the permissions. For a custom build, use a
+root-owned directory and regular files readable by everyone, with write
+access only for root. Links are skipped.
 
 ### Shell settings
 

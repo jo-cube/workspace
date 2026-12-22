@@ -809,11 +809,18 @@ test_shells() {
 
 test_enterprise_proxy() {
   local base="$1" cid out log token=smoke-mcp-token-0123456789abcdef
-  header "Testing: enterprise shell proxy configuration"
+  local context="$SMOKE_DIR/enterprise" help=/usr/local/share/workspace/help
+  header "Testing: enterprise shell proxy configuration and MCP guides"
   SMOKE_ENTERPRISE_IMAGE="$IMAGE_REGISTRY/enterprise:${SMOKE_DIR##*/}"
+  mkdir "$context"
+  (cd "$ROOT_DIR/templates/enterprise" && cp -R Dockerfile .dockerignore config rootfs "$context/")
+  mkdir -p "$context/rootfs$help"
+  echo '# Local checks' > "$context/rootfs$help/local-check.md"
+  ln -s local-check.md "$context/rootfs$help/ignored-link.md"
+  touch "$context/rootfs$help/ignored name.md"
   # The smoke base lives in the daemon's image store, not a remote Buildx builder.
   BUILDX_BUILDER='' docker build --build-arg BASE_IMAGE="$base" \
-    --tag "$SMOKE_ENTERPRISE_IMAGE" "$ROOT_DIR/templates/enterprise"
+    --tag "$SMOKE_ENTERPRISE_IMAGE" "$context"
   # Pass the synthetic credentials by name. Keep their values out of commands and failure output.
   cid="$(unset NO_PROXY
     HTTPS_PROXY=http://user:smoke-private@proxy.invalid http_proxy=http://user:smoke-private@proxy.invalid \
@@ -826,6 +833,13 @@ test_enterprise_proxy() {
     pass "MCP in the overlay reports the base image version"
   else
     fail "MCP in the overlay reports the base image version" "$out"
+  fi
+  out="$(mcp_initialize "$cid" "$token" .result.instructions)"
+  if [[ "$out" = *"$help/"* && "$out" = *local-check.md* && "$out" != *ignored* && "$out" != *"Local checks"* ]] &&
+    grep -qx '# Local checks' <<< "$(mcp_run "$cid" "$token" "test ! -w $help/local-check.md && /usr/bin/cat $help/local-check.md")"; then
+    pass "MCP names the overlay guide and the agent can read it"
+  else
+    fail "MCP should advertise only the guide name and skip links and invalid names" "$out"
   fi
   out="$(mcp_call "$cid" "$token" run --structured '
     .result.structuredContent.job | select(.state == "running" and .elapsed_ms >= 1900) | .id' \

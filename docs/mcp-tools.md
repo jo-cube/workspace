@@ -16,7 +16,8 @@ runs on your laptop.
 
 Relative paths start at `/workspace/agent`. A command can continue after
 the call returns. Use its job ID to follow it. Background processes keep
-the job alive even when the shell exits.
+the job alive even when the shell exits. For help specific to the image,
+see [MCP guides](architecture.md#mcp-guides).
 
 If the connection drops before you get a reply, the command may still
 run and the server may have advanced the shared read position. List jobs
