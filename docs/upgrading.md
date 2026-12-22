@@ -14,6 +14,12 @@ Updating your checkout leaves the running image unchanged. Check the
 - **Enterprise image.** [Update the base pin](../templates/enterprise/docs/configuration.md#pin-the-base-image)
   and rebuild your overlay.
 
+**Copied the v2.1.0 enterprise template?** You can keep it when you update
+the base. To switch to the new [shell hook](architecture.md#shell-settings),
+update the base first, then take the new template Dockerfile, keeping your
+pin and local changes. The old lines appending to Bash and zsh startup
+files can go. No home volume changes are needed.
+
 **Go downloads on `platform` and `full`.** A fresh cache needs no action.
 An existing `/cache` volume hides the image's directories and may still
 contain files owned by root. If `go get` reports `permission denied` under

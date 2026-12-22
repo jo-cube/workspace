@@ -5,21 +5,24 @@
 ARG BASE_IMAGE=ghcr.io/jo-cube/workspace:platform-latest
 FROM ${BASE_IMAGE}
 
+RUN test -r /etc/workspace-profile || { \
+      echo >&2 'This template needs a workspace base with shell profile support. Update BASE_IMAGE or use the v2.1.0 template.'; \
+      exit 1; \
+    }
+
 # Enterprise CA certificates
 COPY config/ca-certificates/ /usr/local/share/ca-certificates/enterprise/
 RUN update-ca-certificates
 
-# Proxy environment: login shells use profile/zprofile; interactive non-login shells use rc files.
+# Compose mounts config/ over /etc/enterprise at runtime.
 COPY config/proxy.env /etc/enterprise/proxy.env
-RUN printf '%s\n' \
+RUN chmod 0644 /etc/enterprise/proxy.env \
+    && printf '%s\n' \
       '[ -r /etc/enterprise/proxy.env ] || return 0' \
       'set -a' \
       '. /etc/enterprise/proxy.env' \
       'set +a' \
-      > /etc/profile.d/enterprise-proxy.sh \
-    && printf '\n%s\n' 'shopt -q login_shell || . /etc/profile.d/enterprise-proxy.sh' >> /etc/bash.bashrc \
-    && printf '\n%s\n' '. /etc/profile.d/enterprise-proxy.sh' >> /etc/zsh/zprofile \
-    && printf '\n%s\n' '[[ -o login ]] || . /etc/profile.d/enterprise-proxy.sh' >> /etc/zsh/zshrc
+      > /etc/profile.d/enterprise-proxy.sh
 
 # Git enterprise defaults
 COPY config/git/gitconfig /etc/gitconfig

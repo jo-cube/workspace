@@ -9,7 +9,7 @@ a rebuild before it reaches users.
 | --- | --- | --- |
 | [CA certificates](configuration.md#ca-certificates) | Added to system trust | Rebuild to change trust |
 | [Git defaults](configuration.md#git) | `/etc/gitconfig` | Rebuild to change system settings |
-| [Proxy](configuration.md#proxy) | `/etc/enterprise/proxy.env` and shell startup hooks | Reads the local file for the environment and mounts it over the image copy |
+| [Proxy](configuration.md#proxy) | `/etc/enterprise/proxy.env` and `/etc/profile.d/enterprise-proxy.sh` | Reads the local file for the environment and mounts it over the image copy |
 | [Registry files](configuration.md#package-registries) | `/etc/enterprise/registry/` | Local files hide the built copies |
 | [Tools and services](../rootfs/README.md) | `rootfs/` copied to `/` | Rebuild after changes |
 | [App settings and secrets](configuration.md#workspace-authentication) | Excluded from build | `runtime-config/` and `secrets/` mounted read-only at `/etc/workspace` and `/secrets` |

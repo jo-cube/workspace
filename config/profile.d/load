@@ -1,0 +1,12 @@
+# Bash login shells already do this in /etc/profile. Match Ubuntu's file names and order.
+while IFS= read -r workspace_profile; do
+  # Older enterprise overlays source this file themselves in all three startup files.
+  if [[ $workspace_profile == /etc/profile.d/enterprise-proxy.sh ]] &&
+    grep -qxF '. /etc/profile.d/enterprise-proxy.sh' /etc/zsh/zprofile; then
+    continue
+  fi
+  if [[ -r $workspace_profile ]]; then
+    . "$workspace_profile"
+  fi
+done < <(run-parts --list --regex '^[a-zA-Z0-9_][a-zA-Z0-9._-]*\.sh$' /etc/profile.d)
+unset workspace_profile

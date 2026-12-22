@@ -62,9 +62,12 @@ RUN mkdir -p /etc/caddy/conf.d /etc/workspace-health.d
 # Caddy reads both as its own user, whatever the modes in the checkout.
 COPY --chmod=0644 config/Caddyfile /etc/caddy/Caddyfile
 COPY --chmod=0644 config/index.html /srv/index.html
-COPY config/profile.d/workspace.sh /etc/profile.d/workspace.sh
+COPY --chmod=0644 config/profile.d/workspace.sh /etc/profile.d/workspace.sh
+COPY --chmod=0644 config/profile.d/load /etc/workspace-profile
+COPY --chmod=0644 config/zsh/zprofile config/zsh/zshrc /etc/zsh/
+# /etc/profile also reads bash.bashrc in interactive login shells.
+RUN printf '\n%s\n' 'shopt -q login_shell || . /etc/workspace-profile' >> /etc/bash.bashrc
 COPY config/starship.toml /etc/starship.toml
-COPY config/zsh/zshrc /etc/zsh/zshrc
 COPY --chown=dev:dev config/dotfiles/ /home/dev/
 
 EXPOSE 8080

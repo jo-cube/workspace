@@ -720,15 +720,36 @@ test_jupyter_auth() {
   done
 }
 
+# Use a terminal so Bash has job control. An existing .zshrc skips zsh's first-use menu.
+test_shells() {
+  local img="$1" out
+  if out="$(docker run --rm -t --label "$SMOKE_LABEL" --entrypoint sh "$img" -ec '
+    echo "export OVERLAY_READS=\$((\${OVERLAY_READS:-0} + 1))" > /etc/profile.d/50-smoke.sh
+    touch /home/dev/.zshrc
+    for shell in bash zsh; do
+      for mode in -ic -lic; do
+        /command/s6-setuidgid dev env HOME=/home/dev "$shell" "$mode" "test \"\$OVERLAY_READS\" = 1"
+      done
+    done
+  ' 2>&1)" && [ -z "$out" ]; then
+    pass "$img: interactive Bash and zsh read the overlay once and start quietly"
+  else
+    fail "$img: interactive Bash or zsh startup" "$out"
+  fi
+}
+
 test_enterprise_proxy() {
-  local base="$1"
+  local base="$1" cid out token=smoke-mcp-token-0123456789abcdef
   header "Testing: enterprise shell proxy configuration"
   SMOKE_ENTERPRISE_IMAGE="$IMAGE_REGISTRY/enterprise:${SMOKE_DIR##*/}"
   # The smoke base lives in the daemon's image store, not a remote Buildx builder.
   BUILDX_BUILDER='' docker build --build-arg BASE_IMAGE="$base" \
     --tag "$SMOKE_ENTERPRISE_IMAGE" "$ROOT_DIR/templates/enterprise"
-  if docker run --rm -i --label "$SMOKE_LABEL" --entrypoint sh "$SMOKE_ENTERPRISE_IMAGE" -s <<'EOF'
+  cid="$(docker run -d --label "$SMOKE_LABEL" -e "MCP_TOKEN=$token" -e PASSWORD=mcp-password-0123456789 "$SMOKE_ENTERPRISE_IMAGE")"
+  wait_for_url "$cid" http://127.0.0.1:8080/health || true
+  if docker exec -t "$cid" sh -c "$(cat <<'EOF'
 set -eu
+echo 'export OVERLAY_READS=$((${OVERLAY_READS:-0} + 1))' > /etc/profile.d/50-smoke.sh
 printf '%s\n' 'HTTP_PROXY=http://proxy.invalid:8080' 'http_proxy=http://proxy.invalid:8080' \
   'NO_PROXY=localhost,127.0.0.1' 'no_proxy=localhost,127.0.0.1' \
   'PROXY_READS=$(( ${PROXY_READS:-0} + 1 ))' > /etc/enterprise/proxy.env
@@ -745,6 +766,7 @@ for shell in bash zsh; do
   for mode in -lc -ic -lic; do
     /command/s6-setuidgid dev env -u HTTP_PROXY -u http_proxy -u NO_PROXY -u no_proxy \
       -u PROXY_READS -u USER_PROXY_RC HOME=/tmp/existing-home "$shell" "$mode" '
+        test "$(printenv OVERLAY_READS)" = 1 &&
         test "$(printenv PROXY_READS)" = 1 &&
         test "$(printenv USER_PROXY_RC)" = loaded &&
         test "$(printenv HTTP_PROXY)" = http://user.invalid:8080 &&
@@ -755,6 +777,7 @@ for shell in bash zsh; do
   done
   /command/s6-setuidgid dev env -u PROXY_READS -u USER_PROXY_RC \
     HOME=/tmp/existing-home HTTP_PROXY=http://inherited.invalid:8080 "$shell" -c '
+      test "${OVERLAY_READS-unset}" = unset &&
       test "${PROXY_READS-unset}" = unset &&
       test "${USER_PROXY_RC-unset}" = unset &&
       test "$(printenv HTTP_PROXY)" = http://inherited.invalid:8080
@@ -762,11 +785,20 @@ for shell in bash zsh; do
 done
 test "$before" = "$(sha256sum "$@")"
 EOF
-  then
-    pass "enterprise proxy loads once, preserves user startup files, and leaves non-interactive shells unchanged"
+  )"; then
+    pass "overlay settings load once before user files and leave plain -c shells unchanged"
   else
     fail "enterprise shell proxy configuration"
   fi
+  out="$(mcp_run "$cid" "$token" '
+    test "$OVERLAY_READS" = 1 && test "$PROXY_READS" = 1 &&
+      test "$HTTP_PROXY" = http://proxy.invalid:8080 && echo loaded')"
+  if grep -qx loaded <<< "$out"; then
+    pass "an MCP job reads the overlay and enterprise proxy once"
+  else
+    fail "MCP shell settings"
+  fi
+  docker rm -f "$cid" >/dev/null
 }
 
 test_overlay_hooks() {
@@ -1096,6 +1128,7 @@ else
 fi
 
 for flavor in "${FLAVORS[@]}"; do
+  test_shells "$(image_for "$flavor")"
   case "$flavor" in
     code) test_code ;;
     platform) test_platform ;;

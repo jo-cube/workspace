@@ -6,6 +6,7 @@ image, owned by root and executable. Use these paths relative to `rootfs/`.
 | To add | Create |
 |--------|--------|
 | A tool | `usr/local/bin/<name>` |
+| [Shell settings](https://github.com/jo-cube/workspace/blob/main/docs/architecture.md#shell-settings) | `etc/profile.d/50-<name>.sh` |
 | A startup step | `etc/cont-init.d/50-<name>` |
 | A service | `etc/s6-overlay/s6-rc.d/<name>/` and the empty file `etc/s6-overlay/user-bundles.d/user/contents.d/<name>` |
 | A browser route | `etc/caddy/conf.d/<name>.caddy` |

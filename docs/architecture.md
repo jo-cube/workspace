@@ -121,9 +121,10 @@ home and cache data outside the image. Put runtime tools under `/opt` or
 
 ## Extending the image
 
-A downstream image built `FROM` one of ours adds services, startup steps,
-routes, and health checks as new files. Leave the inherited files in place. Keep
-them in a directory that mirrors `/etc`. This example uses all four hooks for a local test. Keep MCP off for this TCP example.
+A downstream image built `FROM` one of ours adds shell settings, services,
+startup steps, routes and health checks as new files. Leave the inherited
+files in place. Keep your files in a directory that mirrors `/etc`. This
+local example runs a service. Keep MCP off for this TCP example.
 
 ```text
 Dockerfile
@@ -157,6 +158,23 @@ directory for these files. [`tests/fixtures/overlay/`](../tests/fixtures/overlay
 holds the `etc/` files. The smoke test runs them in the template.
 With the image running locally, open `/hello`. You should see
 `hello from the overlay`.
+
+### Shell settings
+
+Put shared settings in one readable file such as `/etc/profile.d/50-tools.sh`.
+Use simple names with letters, digits and hyphens, and shell syntax that
+works in sh, Bash and zsh. Export variables that programs should inherit.
+
+```sh
+export EDITOR=vim
+```
+
+Bash and zsh read these files once in login or interactive shells, before
+the user's profile or rc file, even with an existing home volume. A plain
+`bash -c` or `zsh -c` only inherits the settings of its parent. Services
+don't source these files. [Agent jobs](mcp-tools.md#the-agents-home) run
+in a Bash login shell, so keep secrets out. Other users including root
+can also run login shells. Only root should be able to change the files.
 
 ### Service
 

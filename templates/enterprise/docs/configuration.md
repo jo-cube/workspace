@@ -62,10 +62,9 @@ Keep both cases in sync. The build and push recipes source this file.
 Bake passes the uppercase values as build arguments in both cases.
 Compose also loads the file into the container environment.
 
-Bash and zsh login and interactive shells source the installed file, even
-with an existing home volume. Assignments there override inherited values.
-User startup files can change them again. Shells that skip startup files
-miss these defaults. Outside Compose, use `--env-file config/proxy.env`
+The [shell hook](https://github.com/jo-cube/workspace/blob/main/docs/architecture.md#shell-settings)
+sources the installed file. Assignments there override inherited values.
+Outside Compose, use `--env-file config/proxy.env`
 with `docker run` for services and non-interactive commands that need it.
 
 ## Git
