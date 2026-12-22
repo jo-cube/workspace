@@ -817,7 +817,7 @@ wait_for_jupyter() {
 test_jupyter_proxy() {
   local img="$1" name cid log
   for name in http_proxy HTTP_PROXY ALL_PROXY; do
-    cid="$(export http_proxy= HTTP_PROXY= ALL_PROXY=
+    cid="$(export http_proxy='' HTTP_PROXY='' ALL_PROXY=''
       export "$name=http://user:smoke-private@proxy.invalid"
       docker run -d --label "$SMOKE_LABEL" --network none -e PASSWORD=notebook-login \
         -e http_proxy -e HTTP_PROXY -e ALL_PROXY "$img")"
@@ -849,8 +849,35 @@ test_jupyter_proxy() {
   done
 }
 
+check_overlay_log() {
+  local cid="$1" base="$2" log
+  if [ "$base" = "$(image_for full)" ] && ! wait_for_jupyter "$cid"; then
+    fail "Jupyter did not answer in the proxy overlay"
+    return
+  elif ! log="$(docker logs "$cid" 2>&1)"; then
+    fail "could not read the proxy overlay log"
+    return
+  elif [[ "$log" = *smoke-private* ]]; then
+    fail "proxy password appeared in the overlay log"
+  elif ! grep -qxF 'workspace: MCP skips HTTPS_PROXY because it may contain credentials' <<< "$log"; then
+    fail "missing MCP warning for HTTPS_PROXY"
+  elif ! grep -qxF 'workspace: MCP skips http_proxy because it may contain credentials' <<< "$log"; then
+    fail "missing MCP warning for http_proxy"
+  elif ! docker exec "$cid" test ! -s /run/workspace/notice; then
+    fail "unexpected launcher notice with proxy credentials"
+  else
+    pass "the overlay logs only the names of skipped proxies"
+  fi
+  if [ "$(grep -Fxc 'mcp: skipping guide "ignored name.md": invalid name' <<< "$log")" = 1 ] &&
+    [ "$(grep -Fxc 'mcp: skipping guide "ignored-link.md": not a regular file' <<< "$log")" = 1 ]; then
+    pass "MCP explains each skipped guide once"
+  else
+    fail "expected one MCP warning for each invalid guide name and link"
+  fi
+}
+
 test_enterprise_proxy() {
-  local base="$1" cid out log= token=smoke-mcp-token-0123456789abcdef
+  local base="$1" cid out token=smoke-mcp-token-0123456789abcdef
   local context="$SMOKE_DIR/enterprise" help=/usr/local/share/workspace/help
   header "Testing: enterprise shell proxy configuration and MCP guides"
   SMOKE_ENTERPRISE_IMAGE="$IMAGE_REGISTRY/enterprise:${SMOKE_DIR##*/}"
@@ -912,27 +939,7 @@ test_enterprise_proxy() {
   else
     pass "MCP keeps plain and empty proxies and hides credentials"
   fi
-  if [ "$base" = "$(image_for full)" ] && ! wait_for_jupyter "$cid"; then
-    fail "Jupyter did not answer in the proxy overlay"
-  elif ! log="$(docker logs "$cid" 2>&1)"; then
-    fail "could not read the proxy overlay log"
-  elif [[ "$log" = *smoke-private* ]]; then
-    fail "proxy password appeared in the overlay log"
-  elif ! grep -qxF 'workspace: MCP skips HTTPS_PROXY because it may contain credentials' <<< "$log"; then
-    fail "missing MCP warning for HTTPS_PROXY"
-  elif ! grep -qxF 'workspace: MCP skips http_proxy because it may contain credentials' <<< "$log"; then
-    fail "missing MCP warning for http_proxy"
-  elif ! docker exec "$cid" test ! -s /run/workspace/notice; then
-    fail "unexpected launcher notice with proxy credentials"
-  else
-    pass "the overlay logs only the names of skipped proxies"
-  fi
-  if [ "$(grep -Fxc 'mcp: skipping guide "ignored name.md": invalid name' <<< "$log")" = 1 ] &&
-    [ "$(grep -Fxc 'mcp: skipping guide "ignored-link.md": not a regular file' <<< "$log")" = 1 ]; then
-    pass "MCP explains each skipped guide once"
-  else
-    fail "expected one MCP warning for each invalid guide name and link"
-  fi
+  check_overlay_log "$cid" "$base"
   if docker exec -t "$cid" sh -c "$(cat <<'EOF'
 set -eu
 echo 'export OVERLAY_READS=$((${OVERLAY_READS:-0} + 1))' > /etc/profile.d/50-smoke.sh
