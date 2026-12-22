@@ -36,17 +36,19 @@ ARG GRPCURL_VERSION=1.9.4
 # GO-2026-7052. Remove this override when a release requires v0.64.0 or newer.
 ARG GRPCURL_NET_VERSION=v0.64.0
 # Mount all of GOPATH so root creates pkg/mod and pkg/sumdb only in the build cache.
-RUN --mount=type=cache,target=/cache/go,sharing=locked \
+RUN --mount=type=bind,source=docker/retry-download.sh,target=/tmp/retry-download.sh \
+    --mount=type=cache,target=/cache/go,sharing=locked \
     --mount=type=cache,target=/home/dev/.cache/go-build,sharing=locked \
     set -eux; \
-    GOBIN=/usr/local/bin go install github.com/tomnomnom/gron@v${GRON_VERSION}; \
-    GOBIN=/usr/local/bin go install github.com/peak/s5cmd/v2@v${S5CMD_VERSION}; \
+    source /tmp/retry-download.sh; \
+    GOBIN=/usr/local/bin retry_download go install github.com/tomnomnom/gron@v${GRON_VERSION}; \
+    GOBIN=/usr/local/bin retry_download go install github.com/peak/s5cmd/v2@v${S5CMD_VERSION}; \
     mkdir /tmp/grpcurl-build; \
     cd /tmp/grpcurl-build; \
     go mod init workspace-grpcurl-build; \
-    go get github.com/fullstorydev/grpcurl/cmd/grpcurl@v${GRPCURL_VERSION}; \
-    go get golang.org/x/net@${GRPCURL_NET_VERSION}; \
-    GOBIN=/usr/local/bin go install -mod=mod github.com/fullstorydev/grpcurl/cmd/grpcurl; \
+    retry_download go get github.com/fullstorydev/grpcurl/cmd/grpcurl@v${GRPCURL_VERSION}; \
+    retry_download go get golang.org/x/net@${GRPCURL_NET_VERSION}; \
+    GOBIN=/usr/local/bin retry_download go install -mod=mod github.com/fullstorydev/grpcurl/cmd/grpcurl; \
     rm -rf /tmp/grpcurl-build
 
 # Maintained MinIO client fork; keep the existing command and ~/.mc configuration.

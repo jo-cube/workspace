@@ -1173,13 +1173,15 @@ test_mcp_toolchains() {
 
 test_jvm_build() {
   local img="$1" cid
+  source "$ROOT_DIR/docker/retry-download.sh"
   header "Testing: Java/Kotlin/Gradle compatibility"
   cid="$(docker create --label "$SMOKE_LABEL" -e HOME=/home/dev --entrypoint /bin/sh "$img" -eu -c '
     chown -R dev:dev /tmp/jvm-smoke
     exec /command/s6-setuidgid dev gradle --no-daemon --console=plain -p /tmp/jvm-smoke run
   ')"
   docker cp "$ROOT_DIR/tests/fixtures/jvm" "$cid:/tmp/jvm-smoke"
-  if docker start --attach "$cid"; then
+  # Restart the same container so Gradle keeps dependencies it already downloaded.
+  if retry_download docker start --attach "$cid"; then
     pass "Gradle compiles and runs Java/Kotlin together on the image JDK"
   else
     fail "Java/Kotlin/Gradle compatibility"
