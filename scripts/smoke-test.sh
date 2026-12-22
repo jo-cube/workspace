@@ -46,6 +46,11 @@ check_image_labels() {
   local img="$1" raw title version revision created source description
   raw="$(docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.title"}}|{{index .Config.Labels "org.opencontainers.image.version"}}|{{index .Config.Labels "org.opencontainers.image.revision"}}|{{index .Config.Labels "org.opencontainers.image.created"}}|{{index .Config.Labels "org.opencontainers.image.source"}}|{{index .Config.Labels "org.opencontainers.image.description"}}' "$img")"
   IFS='|' read -r title version revision created source description <<< "$raw"
+  if [ "$BUILD_IMAGES" = true ] &&
+    { [ "$version" != "$WORKSPACE_IMAGE_VERSION" ] || [ "$created" != "${WORKSPACE_IMAGE_CREATED:-}" ]; }; then
+    fail "image version and creation time match the smoke build" "$raw"
+    return
+  fi
   if [ "$title" = workspace ] &&
     [ "$source" = "https://github.com/jo-cube/workspace" ] &&
     [ -n "$description" ] &&
@@ -1213,6 +1218,8 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 
 if [ "$BUILD_IMAGES" = true ]; then
+  # A missing linker argument would still pass the overlay's version check with dev.
+  if [ "${WORKSPACE_IMAGE_VERSION:-dev}" = dev ]; then export WORKSPACE_IMAGE_VERSION=0.0.0-smoke; fi
   build_flavors "${FLAVORS[@]}"
 else
   for flavor in "${FLAVORS[@]}"; do docker image inspect "$(image_for "$flavor")" >/dev/null; done
