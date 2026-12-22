@@ -1,5 +1,13 @@
 {
 	admin off
+
+	# An address can hold a token, such as that of a JupyterLab link, and the page that it opens sends it on as Referer.
+	log {
+		format filter {
+			request>uri regexp "[?].*" "?[hidden]"
+			request>headers>Referer regexp "[?].*" "?[hidden]"
+		}
+	}
 }
 
 :8080 {

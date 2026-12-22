@@ -638,6 +638,18 @@ $(docker exec "$cid" sh -c '! pgrep -f "^sleep 4242" || echo LEFT')"
   else
     fail "the health check covers MCP"
   fi
+  # While the server is down, Caddy logs the address of each request to it.
+  request_as_owner "$cid" '/mcp?token=smoke-private' -H 'Referer: http://127.0.0.1:8080/lab?token=smoke-private' >/dev/null
+  for _ in {1..20}; do
+    out="$(docker logs "$cid" 2>&1)"
+    ! grep -qF '"uri":"/mcp?' <<< "$out" || break
+    sleep 0.1
+  done
+  if [[ "$out" = *'"uri":"/mcp?'* && "$out" != *smoke-private* ]]; then
+    pass "Caddy logs an address without a token in it"
+  else
+    fail "Caddy logs an address without a token in it"
+  fi
 
   docker exec "$cid" /command/s6-svc -u /run/service/mcp
   wait_for_url "$cid" http://127.0.0.1:8080/health || true
