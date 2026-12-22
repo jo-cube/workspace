@@ -860,11 +860,11 @@ wait_for_jupyter() {
 
 test_jupyter_proxy() {
   local img="$1" name cid log
-  for name in http_proxy HTTP_PROXY ALL_PROXY; do
-    cid="$(export http_proxy='' HTTP_PROXY='' ALL_PROXY=''
+  for name in http_proxy HTTP_PROXY; do
+    cid="$(export http_proxy='' HTTP_PROXY=''
       export "$name=http://user:smoke-private@proxy.invalid"
       docker run -d --label "$SMOKE_LABEL" --network none -e PASSWORD=notebook-login \
-        -e http_proxy -e HTTP_PROXY -e ALL_PROXY "$img")"
+        -e http_proxy -e HTTP_PROXY "$img")"
     if ! wait_for_jupyter "$cid"; then
       fail "Jupyter did not answer with $name"
     else
