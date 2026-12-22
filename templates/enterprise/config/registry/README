@@ -1,13 +1,16 @@
-Copy only the examples you need. Drop the .example suffix, replace the
-sample endpoints and commit the active files. Never include tokens.
-These files go into both Git and the image under /etc/enterprise/registry/.
+Examples for package registries. To use one, copy it without the .example
+suffix, replace the endpoints and commit the result. The active files become
+part of Git and of the image, under /etc/enterprise/registry/, so they must not
+contain tokens.
 
 See ../../docs/configuration.md under Package registries for pip, npm and
-secret mounts. Other clients also need to know where to look.
+secret mounts. The other clients also need to know where their file is.
 
 - Go uses GOENV=/etc/enterprise/registry/go.env.
-- If you install Maven, pass -s /etc/enterprise/registry/maven-settings.xml.
-- Copy or mount gradle-init.gradle at /cache/gradle/init.d/enterprise.gradle.
-- Copy or mount cargo-config.toml at /opt/rust/cargo/config.toml.
+- Maven, if you install it, takes -s /etc/enterprise/registry/maven-settings.xml.
+- Gradle reads a copy or mount of gradle-init.gradle at
+  /cache/gradle/init.d/enterprise.gradle.
+- Cargo reads a copy or mount of cargo-config.toml at
+  /opt/rust/cargo/config.toml.
 
-Those locations assume the default tool settings for the editor user.
+These locations assume the default tool settings of the editor's user.

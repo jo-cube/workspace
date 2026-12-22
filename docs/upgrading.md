@@ -18,8 +18,8 @@ before you switch.
 
 ## From v2.1.0 to v2.2.0
 
-Without an image of your own, MCP or a Go cache in a volume, there is nothing to
-prepare.
+Most installations need no preparation. The following parts apply if they match
+your setup.
 
 ### You have an image of your own
 

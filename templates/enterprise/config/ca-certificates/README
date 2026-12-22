@@ -1,5 +1,5 @@
-Place public CA certificates here, one per .crt file.
-Never include private keys. Keep real certificates out of Git.
-Supply them before the build, then rebuild to update system trust.
+Public CA certificates, one in each .crt file. Private keys don't belong here,
+and Git ignores the certificates themselves. The build adds them to the system
+trust, so they have to be here before it starts, and a change needs a rebuild.
 
 See ../../docs/configuration.md under CA certificates.
