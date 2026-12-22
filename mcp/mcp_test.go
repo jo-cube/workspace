@@ -740,7 +740,7 @@ func TestProtocolRevisions(t *testing.T) {
 	t.Run("shorter waits", func(t *testing.T) {
 		t.Setenv("MCP_MAX_WAIT_SECONDS", "20")
 		session := connect(t, testServer(t, &jobs{}), "2025-11-25", "")
-		if got := session.InitializeResult().Instructions; !strings.Contains(got, "longer than 20 seconds") {
+		if got := session.InitializeResult().Instructions; !strings.Contains(got, "20 s") {
 			t.Error(got)
 		}
 		tools, err := session.ListTools(t.Context(), nil)
@@ -752,8 +752,25 @@ func TestProtocolRevisions(t *testing.T) {
 				continue
 			}
 			want := "0 to 20. Default: 20."
+			if tool.Name == "run" {
+				// A client may show either one alone, or just the first sentence.
+				for _, text := range []string{session.InitializeResult().Instructions, tool.Description} {
+					first, _, _ := strings.Cut(text, ".")
+					for _, fact := range []string{agentFolder, "no root", "$TMPDIR", "/tmp"} {
+						if !strings.Contains(first, fact) {
+							t.Errorf("missing %q in %q", fact, first)
+						}
+					}
+					if !strings.Contains(text, "offset=0") {
+						t.Errorf("missing recovery after a lost reply: %s", text)
+					}
+				}
+			}
 			if tool.Name == "output" {
 				want = "0 to 20. Default: 0."
+				if !strings.Contains(tool.Description, "shared") {
+					t.Error(tool.Description)
+				}
 			}
 			b, _ := json.Marshal(tool.InputSchema)
 			if !strings.Contains(string(b), want) {
@@ -761,6 +778,30 @@ func TestProtocolRevisions(t *testing.T) {
 			}
 		}
 	})
+}
+
+func TestInstructions(t *testing.T) {
+	// A program in the agent's home must not advertise a tool in the image.
+	dir := t.TempDir()
+	t.Setenv("PATH", dir)
+	before := instructions(1)
+	if err := os.WriteFile(filepath.Join(dir, "cargo"), []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got := instructions(1); got != before || strings.Contains(got, "cargo") || strings.Contains(got, "uv tool install") {
+		t.Errorf("advertised a missing tool: %s", got)
+	}
+
+	version := newestLandlock
+	t.Cleanup(func() { newestLandlock = version })
+	for _, v := range []int{3, 2, 1} {
+		newestLandlock = v
+		got := instructions(1)
+		if strings.Contains(got, "openat2") != (landlockVersion() < 3) ||
+			strings.Contains(got, "cross-directory") != (landlockVersion() == 1) {
+			t.Errorf("Landlock %d: %s", landlockVersion(), got)
+		}
+	}
 }
 
 func TestWaitTime(t *testing.T) {

@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -35,27 +36,27 @@ const (
 )
 
 type runInput struct {
-	Command     string `json:"command" jsonschema:"Command line for bash. Pipes, &&, heredocs and several lines work."`
-	Cwd         string `json:"cwd,omitempty" jsonschema:"Directory to run in, absolute or relative to /workspace/agent. Default: /workspace/agent."`
+	Command     string `json:"command" jsonschema:"Bash script. Command text is logged. Keep secrets out."`
+	Cwd         string `json:"cwd,omitempty" jsonschema:"Working directory. Relative paths start at /workspace/agent (the default)."`
 	Input       string `json:"input,omitempty" jsonschema:"Text for the command's standard input. Default: empty."`
 	WaitSeconds *int   `json:"wait_seconds,omitempty"`
 	TimeLimit   int    `json:"time_limit_seconds,omitempty" jsonschema:"Stop the command after this many seconds, at most 86400 (24 h). Default: 3600 (1 h)."`
 }
 
 type outputInput struct {
-	Job         string `json:"job,omitempty" jsonschema:"Job id. Leave it out to list all jobs."`
-	Offset      *int64 `json:"offset,omitempty" jsonschema:"Byte to start from; negative counts from the end, such as -2000 for the last 2000 bytes. Default: where your last read of this job ended."`
+	Job         string `json:"job,omitempty" jsonschema:"Job ID. Omit to list jobs."`
+	Offset      *int64 `json:"offset,omitempty" jsonschema:"Start byte. Use 0 to reread from the start or -2000 for the last 2000 bytes. Default: the job's shared read position."`
 	WaitSeconds int    `json:"wait_seconds,omitempty"`
 }
 
 type stopInput struct {
-	Job string `json:"job" jsonschema:"Job id."`
+	Job string `json:"job" jsonschema:"Job ID."`
 }
 
 type writeInput struct {
 	Path    string  `json:"path" jsonschema:"File, absolute or relative to /workspace/agent. Missing directories are created."`
 	Content *string `json:"content,omitempty" jsonschema:"The complete new content. Creates the file or overwrites it."`
-	OldText string  `json:"old_text,omitempty" jsonschema:"Instead of content: the exact text to replace. It must occur exactly once in the file."`
+	OldText string  `json:"old_text,omitempty" jsonschema:"Exact text to replace. Must occur once in a regular file of at most 10 MiB."`
 	NewText string  `json:"new_text,omitempty" jsonschema:"Replacement for old_text. Empty deletes it."`
 }
 
@@ -83,6 +84,9 @@ func waitSchema[T any](description string) *jsonschema.Schema {
 	return s
 }
 
+const workHere = "Run Bash as agent (no root) in " + agentFolder + " on Linux, with $TMPDIR for temporary files (/tmp is blocked). "
+const recoverJob = "After a lost reply, don't rerun the command. List jobs with output, then call output with the job ID and offset=0."
+
 func newServer(js *jobs, files *transfers, structured bool) *mcp.Server {
 	maxWait, err := strconv.Atoi(os.Getenv("MCP_MAX_WAIT_SECONDS"))
 	if err != nil || maxWait < 1 || maxWait > defaultWait {
@@ -108,12 +112,11 @@ func newServer(js *jobs, files *transfers, structured bool) *mcp.Server {
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name:         "run",
-		InputSchema:  waitSchema[runInput](fmt.Sprintf("How long to wait for the result, 0 to %d. Default: %d. Use a small number to start a server.", maxWait, maxWait)),
+		InputSchema:  waitSchema[runInput](fmt.Sprintf("Seconds to wait, 0 to %d. Default: %d. Use 0 to return immediately.", maxWait, maxWait)),
 		OutputSchema: runSchema,
-		Description: "Run a shell command in the workspace. Returns its output (stdout and stderr together) and exit code. " +
-			"If it takes longer than wait_seconds, it goes on as a job and you get a job id for 'output' and 'stop'. " +
-			"Processes left in the background (cmd &) also stay until they end, you stop the job, or its time limit passes. " +
-			"Long output is cut in the middle; read the rest with 'output'. Also use this to read files (sed -n, rg, head) and list directories.",
+		Description: workHere + "Each call starts a fresh login shell. Use it to read files too. " +
+			"Returns a job ID, combined stdout and stderr, and exit code when known. " +
+			"Use wait_seconds=0 for long jobs. Background processes keep the job alive. Use output to wait or read a skipped middle, stop to end the job. " + recoverJob,
 		Annotations: &mcp.ToolAnnotations{Title: "Run a command", DestructiveHint: &yes, OpenWorldHint: &yes},
 	}, func(ctx context.Context, req *mcp.CallToolRequest, in runInput) (*mcp.CallToolResult, any, error) {
 		cwd := resolve(in.Cwd)
@@ -147,10 +150,10 @@ func newServer(js *jobs, files *transfers, structured bool) *mcp.Server {
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name:         "output",
-		InputSchema:  waitSchema[outputInput](fmt.Sprintf("Wait up to this long for the job to end, 0 to %d. Default: 0.", maxWait)),
+		InputSchema:  waitSchema[outputInput](fmt.Sprintf("Seconds to wait for the job to end, 0 to %d. Default: 0.", maxWait)),
 		OutputSchema: outputSchema,
-		Description: "Read the output of a job and see whether it still runs. Without a job id, list all jobs. " +
-			"Each call returns up to 24 kB and continues where the last one ended.",
+		Description: "List jobs, or give a job ID for its status and up to 24,000 bytes of output. " +
+			"Each read moves the shared position, even with an explicit offset. A second chunk from run only previews the tail.",
 		Annotations: &mcp.ToolAnnotations{Title: "Read job output", ReadOnlyHint: true, OpenWorldHint: &no},
 	}, func(ctx context.Context, req *mcp.CallToolRequest, in outputInput) (*mcp.CallToolResult, any, error) {
 		record(req, "output job=%q", in.Job)
@@ -176,7 +179,7 @@ func newServer(js *jobs, files *transfers, structured bool) *mcp.Server {
 	mcp.AddTool(server, &mcp.Tool{
 		Name:         "stop",
 		OutputSchema: stopSchema,
-		Description:  "Stop a job and every process it started. They get 3 seconds to end by themselves.",
+		Description:  "Stop the entire job, including background processes. They get 3 seconds before a forced stop.",
 		Annotations:  &mcp.ToolAnnotations{Title: "Stop a job", DestructiveHint: &yes, IdempotentHint: true, OpenWorldHint: &no},
 	}, func(ctx context.Context, req *mcp.CallToolRequest, in stopInput) (*mcp.CallToolResult, any, error) {
 		record(req, "stop job=%q", in.Job)
@@ -191,8 +194,8 @@ func newServer(js *jobs, files *transfers, structured bool) *mcp.Server {
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name: "write",
-		Description: "Write a text file without shell quoting. Give either content (the whole file) or old_text and new_text " +
-			"(replace one exact piece of text that occurs once).",
+		Description: "Write a text file without shell quoting. Give content for the whole file or old_text and new_text for one edit. " +
+			"The entire request must fit in 8 MiB. For larger files use upload.",
 		Annotations: &mcp.ToolAnnotations{Title: "Write a file", DestructiveHint: &yes, OpenWorldHint: &no},
 	}, func(ctx context.Context, req *mcp.CallToolRequest, in writeInput) (*mcp.CallToolResult, any, error) {
 		path := resolve(in.Path)
@@ -210,8 +213,8 @@ func newServer(js *jobs, files *transfers, structured bool) *mcp.Server {
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name: "download",
-		Description: "Copy a file from the workspace to the user's computer, of any type and size. Returns a curl command for you to run " +
-			"on the user's computer; the contents do not pass through you. For a folder, pack it with tar first.",
+		Description: "Get a private curl command to copy a regular file from the workspace to the user's computer. " +
+			"Review and run it there. It overwrites the local destination. Pack folders with tar first. No symbolic links.",
 		Annotations: &mcp.ToolAnnotations{Title: "Fetch a file", ReadOnlyHint: true, OpenWorldHint: &no},
 	}, func(ctx context.Context, req *mcp.CallToolRequest, in downloadInput) (*mcp.CallToolResult, any, error) {
 		path := resolve(in.Path)
@@ -225,8 +228,8 @@ func newServer(js *jobs, files *transfers, structured bool) *mcp.Server {
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name: "upload",
-		Description: "Copy a file from the user's computer to the workspace, of any type and up to 20 GB. Returns a curl command for you to run " +
-			"on the user's computer; the contents do not pass through you.",
+		Description: "Get a private curl command to send up to 20 GiB to a writable workspace folder. " +
+			"Review it, replace FILE with the local path and run it on the user's computer. No symbolic links at the destination.",
 		Annotations: &mcp.ToolAnnotations{Title: "Send a file", DestructiveHint: &yes, OpenWorldHint: &no},
 	}, func(ctx context.Context, req *mcp.CallToolRequest, in uploadInput) (*mcp.CallToolResult, any, error) {
 		path := resolve(in.Path)
@@ -240,31 +243,57 @@ func newServer(js *jobs, files *transfers, structured bool) *mcp.Server {
 	return server
 }
 
-func instructions(maxWait int) string {
+// The server's PATH starts with writable directories in the agent's home. Only
+// advertise programs from the image, without running them or a login shell.
+func imageTools() []string {
 	var found []string
+	dirs := filepath.SplitList(os.Getenv("PATH"))
 	for _, tool := range []string{"git", "gh", "jq", "yq", "rg", "fd", "make", "just", "tmux", "python3", "uv", "node", "npm", "java", "gradle",
-		"kotlin", "go", "cargo", "cc", "duckdb", "sqlite3", "psql", "redis-cli", "kcat", "kubectl", "helm", "curl", "xh", "grpcurl", "oha", "ganda"} {
-		if _, err := exec.LookPath(tool); err == nil {
-			found = append(found, tool)
+		"kotlin", "go", "cargo", "cc", "duckdb", "sqlite3", "psql", "redis-cli", "kcat", "kubectl", "helm", "curl", "xh", "grpcurl", "oha", "ganda", "hyperfine", "gdb"} {
+		for _, dir := range dirs {
+			if !within(dir, "/usr") && !within(dir, "/opt") {
+				continue
+			}
+			path, err := exec.LookPath(filepath.Join(dir, tool))
+			if err != nil {
+				continue
+			}
+			if real, err := filepath.EvalSymlinks(path); err == nil && (within(real, "/usr") || within(real, "/opt")) {
+				found = append(found, tool)
+				break
+			}
 		}
 	}
-	extra := ""
+	return found
+}
+
+func instructions(maxWait int) string {
+	text := workHere + fmt.Sprintf("Each run waits up to %d s. Longer jobs continue. Use output with the job ID to wait or read more. ", maxWait) +
+		recoverJob + "\nThe owner can see your work. Files survive container replacement only on persistent storage. " +
+		"Your home is " + agentHome + ". $HOME/.local/bin is on PATH."
 	if open := usableFolders(); len(open) > 0 {
-		extra = "The owner also opened these folders to you: " + strings.Join(open, ", ") + ". "
+		text += " The owner also shared " + strings.Join(open, ", ") + "."
 	}
-	wait := fmt.Sprintf("%d seconds", maxWait)
-	if maxWait == 1 {
-		wait = "1 second"
+	if version := landlockVersion(); version < 3 {
+		text += "\nThis kernel blocks openat2, truncate and io_uring. Keep LD_PRELOAD for compatibility."
+		if version == 1 {
+			text += " For cross-directory moves use copies. Stage atomic renames in the destination directory."
+		}
 	}
-	return "You work in a Linux container, as the user agent without root. Your folder is " + agentFolder + ": keep all your work there; " +
-		"it is kept across restarts, and the owner sees it. Your home directory is " + agentHome + ". " +
-		extra +
-		"You cannot read the owner's other files, and /tmp is closed to you: use $TMPDIR. " +
-		"Install tools with uv tool install, npm install -g, go install, or cargo install: they go to your home directory and are on your PATH, " +
-		"as is " + agentHome + "/.local/bin for other programs. " +
-		"Commands that take longer than " + wait + " become jobs; see 'run'. " +
-		"A file that the owner made may be read-only for you; work on a copy. " +
-		"Tools in this image: " + strings.Join(found, ", ") + "."
+	found := imageTools()
+	if len(found) > 0 {
+		text += "\nImage tools include " + strings.Join(found, ", ") + "."
+	}
+	var installs []string
+	for _, cmd := range []string{"uv tool install", "npm install -g", "go install", "cargo install"} {
+		if tool, _, _ := strings.Cut(cmd, " "); slices.Contains(found, tool) {
+			installs = append(installs, cmd)
+		}
+	}
+	if len(installs) > 0 {
+		text += " Use " + strings.Join(installs, ", ") + " to install programs on PATH under $HOME."
+	}
+	return text
 }
 
 func reply(text string) *mcp.CallToolResult {

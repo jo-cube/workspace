@@ -18,6 +18,11 @@ Relative paths start at `/workspace/agent`. A command can continue after
 the call returns. Use its job ID to follow it. Background processes keep
 the job alive even when the shell exits.
 
+If the connection drops before you get a reply, the command may still
+run and the server may have advanced the shared read position. List jobs
+with `output` before retrying. To recover the reply, give `output` the
+job ID and `offset=0`.
+
 | Limit | Value |
 | --- | --- |
 | Wait per call | `wait_seconds` is clamped to 0 through [`MCP_MAX_WAIT_SECONDS`](settings.md#mcp-access). Defaults to that cap for `run` and 0 for `output` |
