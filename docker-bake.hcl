@@ -47,8 +47,9 @@ target "code-core" {
 target "_runtime" {
   dockerfile = "docker/runtime.Dockerfile"
   context    = "."
+  args       = { WORKSPACE_IMAGE_VERSION = WORKSPACE_IMAGE_VERSION }
   labels = {
-    "org.opencontainers.image.version"  = WORKSPACE_IMAGE_VERSION
+    "org.opencontainers.image.version"  = WORKSPACE_IMAGE_VERSION != "" ? WORKSPACE_IMAGE_VERSION : "dev"
     "org.opencontainers.image.revision" = WORKSPACE_IMAGE_REVISION
     "org.opencontainers.image.created"  = WORKSPACE_IMAGE_CREATED
   }

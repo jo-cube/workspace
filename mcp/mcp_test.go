@@ -692,6 +692,9 @@ func TestProtocolRevisions(t *testing.T) {
 				if got := session.InitializeResult(); got.ProtocolVersion != version || !strings.Contains(got.Instructions, agentFolder) {
 					t.Errorf("negotiated %s", got.ProtocolVersion)
 				}
+				if got := session.InitializeResult().ServerInfo; got == nil || got.Version != "dev" {
+					t.Errorf("server info without a build version: %+v", got)
+				}
 				list := callTool(t, session, "output", map[string]any{})
 				if list.IsError || list.Content[0].(*mcp.TextContent).Text != "No jobs." {
 					t.Error(list)

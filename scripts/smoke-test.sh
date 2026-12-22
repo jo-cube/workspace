@@ -767,6 +767,15 @@ test_enterprise_proxy() {
         -e HTTP_PROXY=http://container.invalid:8080 -e HTTPS_PROXY -e NO_PROXY \
         -e http_proxy -e https_proxy= -e no_proxy=localhost,127.0.0.1 "$SMOKE_ENTERPRISE_IMAGE")"
   wait_for_url "$cid" http://127.0.0.1:8080/health || true
+  out="$(docker exec "$cid" curl --noproxy '*' -fsS --max-time 10 -H "Authorization: Bearer $token" \
+    -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' \
+    -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"smoke","version":"1"}}}' \
+    http://127.0.0.1:8080/mcp | docker exec -i "$cid" jq -r .result.serverInfo.version)"
+  if [ "$out" = "$(docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.version"}}' "$base")" ]; then
+    pass "MCP in the overlay reports the base image version"
+  else
+    fail "MCP in the overlay reports the base image version" "$out"
+  fi
   out="$(mcp_run "$cid" "$token" '
     test "$HTTP_PROXY" = http://container.invalid:8080 && test "$no_proxy" = localhost,127.0.0.1 &&
       test "${https_proxy-unset}" = "" && test -z "${NO_PROXY+x}${HTTPS_PROXY+x}${http_proxy+x}" &&

@@ -22,6 +22,8 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+var imageVersion = "dev" // set by the linker when building the image
+
 const (
 	maxWait     = 50 * time.Second // some clients give up after 60 s
 	maxReply    = 24_000
@@ -74,7 +76,7 @@ func schema[T any]() *jsonschema.Schema {
 }
 
 func newServer(js *jobs, files *transfers, structured bool) *mcp.Server {
-	server := mcp.NewServer(&mcp.Implementation{Name: "workspace", Version: "1"}, &mcp.ServerOptions{
+	server := mcp.NewServer(&mcp.Implementation{Name: "workspace", Version: imageVersion}, &mcp.ServerOptions{
 		Instructions: instructions(),
 		Capabilities: &mcp.ServerCapabilities{Tools: &mcp.ToolCapabilities{}},
 	})

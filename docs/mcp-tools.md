@@ -30,7 +30,8 @@ the job alive even when the shell exits.
 ## Reading jobs from a script
 
 Send `Workspace-Results: structured` on each `tools/list` and `tools/call`
-request to `/mcp`. Check for `outputSchema` on `run`, `output` and `stop`.
+request to `/mcp`. The server reports the base image version in
+`serverInfo.version` (`dev` for an unversioned build). Check for `outputSchema` on `run`, `output` and `stop`.
 Successful calls to those tools add `structuredContent` alongside the
 usual text. Check for RPC errors and `isError` first. A command that exits
 with a nonzero code is still a successful call. For example, `printf '42\n'`

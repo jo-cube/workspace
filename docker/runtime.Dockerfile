@@ -10,7 +10,9 @@ COPY mcp/go.mod mcp/go.sum ./
 RUN go mod download
 COPY mcp/ ./
 ARG TARGETOS TARGETARCH
-RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags='-s -w' -o /workspace-mcp .
+ARG WORKSPACE_IMAGE_VERSION=dev
+RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath \
+    -ldflags="-s -w -X main.imageVersion=${WORKSPACE_IMAGE_VERSION:-dev}" -o /workspace-mcp .
 
 # A library for the agent's programs on older kernels. It must not need a newer libc than the image has.
 FROM ubuntu:26.04 AS compat-build
