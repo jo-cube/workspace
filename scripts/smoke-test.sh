@@ -32,6 +32,7 @@ fail() {
 show_output() {
   local -x LC_ALL=C
   sed -E -e 's/(([Pp]assword|PASSWORD|[Tt]oken|TOKEN)["'\'']?[=:] *).*/\1[hidden]/' \
+    -e 's/smoke-private/[hidden]/g' \
     -e 's|://[^[:space:]]*@|://[hidden]@|g' \
     -e 's/^/      /' | tail -n 20 | cut -c 1-300
 }
@@ -104,9 +105,10 @@ run_version() {
 }
 
 wait_for_url() {
-  local container="$1" url="$2"
+  local container="$1"
+  shift
   for _ in {1..30}; do
-    docker exec "$container" curl --noproxy '*' -fsS --max-time 2 "$url" &>/dev/null && return 0
+    docker exec "$container" curl --noproxy '*' -fsS --max-time 2 "$@" &>/dev/null && return 0
     sleep 1
   done
   return 1
@@ -807,6 +809,46 @@ test_shells() {
   fi
 }
 
+# The extension manager logs its proxy late in startup, after /health is available.
+wait_for_jupyter() {
+  wait_for_url "$1" --unix-socket /run/workspace-jupyter/socket http://localhost/lab/api
+}
+
+test_jupyter_proxy() {
+  local img="$1" name cid log
+  for name in http_proxy HTTP_PROXY ALL_PROXY; do
+    cid="$(export http_proxy= HTTP_PROXY= ALL_PROXY=
+      export "$name=http://user:smoke-private@proxy.invalid"
+      docker run -d --label "$SMOKE_LABEL" --network none -e PASSWORD=notebook-login \
+        -e http_proxy -e HTTP_PROXY -e ALL_PROXY "$img")"
+    if ! wait_for_jupyter "$cid"; then
+      fail "Jupyter did not answer with $name"
+    else
+      if docker exec --user dev "$cid" sh -eu -c '
+        curl --noproxy "*" -fsS --max-time 30 -o /dev/null -X POST \
+          -H "Authorization: token notebook-login" --unix-socket /run/workspace-jupyter/socket \
+          http://localhost/lab/api/kernels
+        environ="/proc/$(pgrep -f "[i]pykernel_launcher")/environ"
+        printf "%s=%s\n" "$1" "$(printenv "$1")" | grep -zFxq -f - "$environ"
+      ' sh "$name"; then
+        pass "notebooks inherit $name unchanged"
+      else
+        fail "notebook kernel did not start with the expected $name"
+      fi
+      if ! log="$(docker logs "$cid" 2>&1)"; then
+        fail "could not read the container log for $name"
+      elif [[ "$log" = *smoke-private* ]]; then
+        fail "$name password appeared in the container log"
+      elif ! grep -qF 'LabApp] Extensions will be fetched using proxy [hidden]' <<< "$log"; then
+        fail "expected the JupyterLab proxy message with $name hidden"
+      else
+        pass "JupyterLab reports proxy use without the $name password"
+      fi
+    fi
+    docker rm -f "$cid" >/dev/null
+  done
+}
+
 test_enterprise_proxy() {
   local base="$1" cid out log token=smoke-mcp-token-0123456789abcdef
   local context="$SMOKE_DIR/enterprise" help=/usr/local/share/workspace/help
@@ -851,19 +893,39 @@ test_enterprise_proxy() {
   else
     fail "MCP caps a 50 second wait at 2 seconds and the command finishes"
   fi
-  out="$(mcp_run "$cid" "$token" '
+  if ! out="$(mcp_run "$cid" "$token" '
     test "$HTTP_PROXY" = http://container.invalid:8080 && test "$no_proxy" = localhost,127.0.0.1 &&
-      test "${https_proxy-unset}" = "" && test -z "${NO_PROXY+x}${HTTPS_PROXY+x}${http_proxy+x}" &&
-      ! grep -aqs "smoke-pr[i]vate" /proc/[0-9]*/cmdline /proc/[0-9]*/environ /run/workspace/app.env /run/s6/basedir/env/* &&
-      echo filtered')"
-  log="$(docker logs "$cid" 2>&1)"
-  if grep -qx filtered <<< "$out" && [[ "$log$out" != *smoke-private* ]] &&
-    grep -qxF 'workspace: MCP skips HTTPS_PROXY because it may contain credentials' <<< "$log" &&
-    grep -qxF 'workspace: MCP skips http_proxy because it may contain credentials' <<< "$log" &&
-    docker exec "$cid" test ! -s /run/workspace/notice; then
-    pass "MCP keeps plain and empty proxies, skips credentials and logs only their names"
+      test "${https_proxy-unset}" = "" && echo preserved
+    test -z "${NO_PROXY+x}${HTTPS_PROXY+x}${http_proxy+x}" && echo filtered
+    if ! grep -aqs "smoke-pr[i]vate" /proc/[0-9]*/cmdline /proc/[0-9]*/environ /run/workspace/app.env /run/s6/basedir/env/*; then
+      echo private
+    fi')"; then
+    fail "MCP proxy check could not run"
+  elif [[ "$out" = *smoke-private* ]]; then
+    fail "MCP returned a proxy password"
+  elif ! grep -qx preserved <<< "$out"; then
+    fail "MCP changed a plain or empty proxy variable"
+  elif ! grep -qx filtered <<< "$out"; then
+    fail "MCP passed a credentialed or unset proxy variable"
+  elif ! grep -qx private <<< "$out"; then
+    fail "agent can read a proxy password in process or startup files"
   else
-    fail "MCP proxy filtering or logging"
+    pass "MCP keeps plain and empty proxies and hides credentials"
+  fi
+  if [ "$base" = "$(image_for full)" ] && ! wait_for_jupyter "$cid"; then
+    fail "Jupyter did not answer in the proxy overlay"
+  elif ! log="$(docker logs "$cid" 2>&1)"; then
+    fail "could not read the proxy overlay log"
+  elif [[ "$log" = *smoke-private* ]]; then
+    fail "proxy password appeared in the overlay log"
+  elif ! grep -qxF 'workspace: MCP skips HTTPS_PROXY because it may contain credentials' <<< "$log"; then
+    fail "missing MCP warning for HTTPS_PROXY"
+  elif ! grep -qxF 'workspace: MCP skips http_proxy because it may contain credentials' <<< "$log"; then
+    fail "missing MCP warning for http_proxy"
+  elif ! docker exec "$cid" test ! -s /run/workspace/notice; then
+    fail "unexpected launcher notice with proxy credentials"
+  else
+    pass "the overlay logs only the names of skipped proxies"
   fi
   if docker exec -t "$cid" sh -c "$(cat <<'EOF'
 set -eu
@@ -1176,6 +1238,7 @@ test_full() {
   img="$(image_for full)"
   header "Testing: full"
   check_image_labels "$img"
+  test_jupyter_proxy "$img"
   cid="$(docker run -d --label "$SMOKE_LABEL" --network none -e "MCP_TOKEN=$token" -e PASSWORD=mcp-password-0123456789 "$img")"
   wait_for_url "$cid" http://127.0.0.1:8080/health || true
   check_image_guides "$cid" "$token" "gdb.md jvm.md"

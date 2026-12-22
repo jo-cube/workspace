@@ -128,7 +128,9 @@ don't configure Caddy, Docker health checks or `just exec`. Startup
 restores the image `PATH`. The editor service drops
 `JUPYTER_TOKEN`, Jupyter drops the password variables and removes its
 token before starting notebooks, and both drop `MCP_TOKEN`. Treat other
-variables as visible to code you run. [Agent commands](mcp-tools.md#the-agents-home)
+variables as visible to code you run. JupyterLab hides proxy credentials
+in its extension manager startup message. Notebooks still inherit the
+proxy variables. [Agent commands](mcp-tools.md#the-agents-home)
 start with their own environment.
 
 ## Shell defaults
