@@ -65,6 +65,25 @@ the first line of a cell. This cell should print `4`.
 fmt.Println(2 + 2)
 ```
 
+### If a debugger is refused
+
+`strace`, `ltrace` and `gdb` report "Operation not permitted" when the
+platform keeps programs from tracing each other. `/scripts/doctor.sh` tries
+it as `dev` and shows the result under "Platform limits".
+
+- **Both work.** The platform isn't the reason. Check that the program runs as
+  `dev`. You can't trace those of other users.
+- **Only starting works.** Start the program under the debugger, for example
+  `strace ./app` instead of `strace -p`.
+- **Neither works.** Debuggers built into a language, such as `node --inspect`
+  or Java's, don't need the system call. Read [what they open to an
+  agent](mcp.md#what-is-not-prevented) first.
+
+If `SYS_PTRACE` is open to `sudo`, try `sudo` with the debugger. If it's
+missing, `sudo` can't help and only the platform operator can add it. With
+`ptrace_scope` 3 even that has no effect. If starting fails with 0 or 1, the
+operator should check the container's seccomp profile.
+
 ## Utility compatibility
 
 Under the [Kubernetes version policy](https://kubernetes.io/releases/version-skew-policy/),

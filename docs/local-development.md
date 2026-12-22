@@ -74,7 +74,9 @@ Expect `/workspace`, then `hello`, then `/workspace` and `dev`. Use
   inside the container, even if you changed the host port. A healthy
   container can still be [closed to the browser](architecture.md#startup-rule).
 - `just doctor` checks tools, browser services and write permissions as
-  `dev`. Missing optional languages in `code` can give warnings.
+  `dev`. Missing optional languages in `code` can give warnings. It also shows
+  what the platform refuses to [debuggers](tools.md#if-a-debugger-is-refused)
+  and [agents](mcp.md#older-kernels).
 
 ## Keep your work
 

@@ -884,6 +884,12 @@ test_code() {
   else
     fail "xdg-open prints the address, but no control characters" "$out"
   fi
+  if out="$(docker exec --user dev "$cid" /scripts/doctor.sh 2>&1)" && grep -q 'start a program: works' <<< "$out" &&
+    grep -q 'Landlock version [1-9]' <<< "$out" && ! grep -q unknown <<< "$out"; then
+    pass "the doctor finds no fault and asks the kernel about debuggers and Landlock"
+  else
+    fail "the doctor finds no fault and asks the kernel about debuggers and Landlock" "$out"
+  fi
   test_access "$img" "$cid"
   docker rm -f "$cid" &>/dev/null || true
 
@@ -1008,6 +1014,16 @@ test_full() {
   for cmd in jupyter-lab gdb strace ltrace valgrind tcpdump sqlite3 trivy gitleaks hyperfine; do
     run_check "$img" "$cmd exists" command -v "$cmd"
   done
+
+  # timeout ends an strace that could attach, with status 124.
+  run_check "$img" "the doctor and strace agree on what debuggers can do" '
+    denied="Operation not permitted"
+    if strace -o /dev/null true; then start=works; else start=$denied; fi
+    sleep 20 & timeout 2 strace -o /dev/null -p $!
+    if [ $? = 124 ]; then attach=works; else attach=$denied; fi
+    /scripts/doctor.sh > /tmp/doctor
+    cat /tmp/doctor
+    grep -q "start a program: $start" /tmp/doctor && grep -q "already run: $attach" /tmp/doctor'
 
   SMOKE_HOME_VOLUME="$(docker volume create --label "$SMOKE_LABEL")"
   docker run --rm --label "$SMOKE_LABEL" \

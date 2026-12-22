@@ -171,13 +171,15 @@ For example, it can move a file by copying it. This helps the bundled package ma
 | 1 and 2 (Linux 5.13 to 6.1) | 32-bit programs, `io_uring` | Use native 64-bit programs and conventional I/O |
 | | Programs built with `-fsanitize=address` | Set `ASAN_OPTIONS=verify_asan_link_order=0` |
 | | The calls above in programs that do not load the library, including statically linked ones, such as most written in Go, and those started with an empty environment | `tar`, `mv` |
-| 1 (Linux 5.13 to 5.18) | Hard links between directories, such as `git clone --local` | Copy files or use `git clone --no-local` |
+| 1 (Linux 5.13 to 5.18) | Hard links between directories, such as `git clone --local`, with "Invalid cross-device link" | Copy files or use `git clone --no-local` |
 
 On version 1, moving a large folder takes as long as copying it, and a program that
 still writes to a file while it is moved loses what it writes.
 
-Distributions may add a newer Landlock to an older kernel. Check the
-Landlock version when diagnosing a failure.
+Distributions may add a newer Landlock to an older kernel. Run
+`/scripts/doctor.sh` in the editor terminal to see the Landlock version.
+"Operation not permitted" from a hard link has another cause on any kernel. The
+file belongs to another user. `git clone --no-local` avoids that too.
 
 ## macOS
 
