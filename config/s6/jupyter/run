@@ -30,9 +30,10 @@ import logging, os, sys
 from jupyterlab.labapp import main
 
 # The PyPI extension manager can split user:password@host into a "host" and "port".
+# It must not raise: logging survives a malformed call, but not an error in a filter. So it never formats the message.
 def hide_proxy_credentials(record):
-    message = record.getMessage()
-    if message.startswith("Extensions will be fetched using proxy, proxy host and port: ") and "@" in message:
+    prefix = "Extensions will be fetched using proxy, proxy host and port: "
+    if isinstance(record.msg, str) and record.msg.startswith(prefix) and "@" in record.msg:
         record.msg, record.args = "Extensions will be fetched using proxy [hidden]", ()
     return True
 
