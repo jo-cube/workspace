@@ -15,7 +15,7 @@ editor session and root access.
 ## Switch it on and off
 
 Use an [image with MCP](images.md#which-tag). The
-[Docker quick start](../README.md#try-it-on-your-laptop) already has a
+[Docker quick start](../README.md#getting-started) already has a
 long random password and a suitable volume. From the same directory, run
 these commands **once** to add a separate token.
 
@@ -187,7 +187,7 @@ belongs to another user. `git clone --no-local` avoids that too.
 ## macOS
 
 Some mounts from macOS treat every user as the owner. When ownership
-doesn't stick, MCP stays off. The [Docker example](../README.md#try-it-on-your-laptop)
+doesn't stick, MCP stays off. The [Docker example](../README.md#getting-started)
 already uses a volume for `/workspace`. For the main Compose launcher,
 add this to `.env` before running `just start`.
 

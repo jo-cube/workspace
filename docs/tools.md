@@ -1,6 +1,6 @@
 # Tools
 
-Choose a [flavor](../README.md#workspace) by the tools you use. The
+Choose a [flavor](../README.md#images) by the tools you use. The
 [Dockerfiles](../docker/) give the package and version selections for
 this checkout. Run `/scripts/doctor.sh` in the editor terminal to check
 the running container.

@@ -1,8 +1,8 @@
 # Choose an image
 
-Choose a [flavor](../README.md#workspace) by what you need to run.
+Choose a [flavor](../README.md#images) by what you need to run.
 Check the [tools and compatibility notes](tools.md) for individual programs.
-The [Docker example](../README.md#try-it-on-your-laptop) needs no checkout.
+The [Docker example](../README.md#getting-started) needs no checkout.
 
 ## Which tag?
 

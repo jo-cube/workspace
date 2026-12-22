@@ -1,7 +1,7 @@
 # Use a checkout on your laptop
 
 Use this launcher to edit files that also live on your laptop. For an
-image alone, see [Try it on your laptop](../README.md#try-it-on-your-laptop).
+image alone, see [Getting started](../README.md#getting-started).
 
 You need Docker with Compose v2 that supports `up --wait`, and
 [just](https://just.systems/man/en/settings.html) 1.54 or newer.

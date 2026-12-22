@@ -13,7 +13,7 @@ and [HTTPS proxy](container-requirements.md#one-http-port).
 | Container environment | The entrypoint and services. Use your platform's secret store for credentials | Recreate the container with the new values |
 | `/etc/workspace/config.env` inside the container | The startup script, once per start | Restart the container. With Compose, run `docker compose restart workspace` |
 
-For the [Docker example](../README.md#try-it-on-your-laptop) edit
+For the [Docker example](../README.md#getting-started) edit
 `my-workspace-config/config.env` and run `docker restart my-workspace`.
 Both Compose launchers mount `runtime-config/` read-only at `/etc/workspace`.
 They exclude its contents and `.env` from Git and the build context.
