@@ -72,8 +72,13 @@ func serve(configFile string) error {
 }
 
 func mcpHandler(js *jobs, files *transfers) http.Handler {
-	server := newServer(js, files)
-	handler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, &mcp.StreamableHTTPOptions{
+	plain, structured := newServer(js, files, false), newServer(js, files, true)
+	handler := mcp.NewStreamableHTTPHandler(func(r *http.Request) *mcp.Server {
+		if values := r.Header.Values("Workspace-Results"); len(values) == 1 && values[0] == "structured" {
+			return structured
+		}
+		return plain
+	}, &mcp.StreamableHTTPOptions{
 		Stateless: true, JSONResponse: true, MaxRequestBodyBytes: maxRequest,
 	})
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

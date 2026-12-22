@@ -27,6 +27,39 @@ the job alive even when the shell exits.
 | Concurrency | 20 running jobs. Commands have a 2048 process and thread limit for the agent user |
 | MCP request body | 8 MiB. Use `upload` for large files |
 
+## Reading jobs from a script
+
+Send `Workspace-Results: structured` on each `tools/list` and `tools/call`
+request to `/mcp`. Check for `outputSchema` on `run`, `output` and `stop`.
+Successful calls to those tools add `structuredContent` alongside the
+usual text. Check for RPC errors and `isError` first. A command that exits
+with a nonzero code is still a successful call. For example, `printf '42\n'`
+can give this `structuredContent` from `run`.
+
+```json
+{
+  "job": {"id":"a17bc-7","state":"finished","elapsed_ms":18,"output_bytes":3,"exit_code":0},
+  "chunks": [{"start":0,"end":3,"text":"42\n","lossy":false}],
+  "next_offset": 3
+}
+```
+
+- `output` with a job ID has the same shape. Append only the first chunk,
+  if any. A second chunk from `run` previews the tail after a gap. Save
+  `next_offset` per reader and pass it as `offset` on every poll or retry.
+  Omitting it uses a shared cursor that even explicit reads move.
+- While `next_offset < job.output_bytes`, read again immediately. Otherwise
+  poll with a short `wait_seconds` until both drained and `finished` or
+  `stopped`. A `running` or `stopping` job can already have a shell
+  `exit_code` or `signal` number. If neither is present, the outcome is
+  unknown. A `stop_reason` is `request`, `time_limit` or `output_limit`.
+- Offsets count stored bytes, with `end` excluded. `lossy` marks invalid
+  or split UTF-8 replaced in the text. For exact bytes, redirect to a file.
+  Report `output_incomplete` (bytes lost during capture) or `read_error`
+  (`run` could not read the log but still gives the ID).
+- `stop` returns just `job`. Without an ID, `output` returns `jobs`, an
+  array of entries with `job` and `command_preview`.
+
 ## The agent's home
 
 The agent's home is `/workspace/agent/.home`, and you can create files there in the

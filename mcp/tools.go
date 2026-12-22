@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"golang.org/x/sys/unix"
 )
@@ -64,15 +65,36 @@ type uploadInput struct {
 	Overwrite bool   `json:"overwrite,omitempty" jsonschema:"Replace the file if it exists. Default: false."`
 }
 
-func newServer(js *jobs, files *transfers) *mcp.Server {
+func schema[T any]() *jsonschema.Schema {
+	s, err := jsonschema.For[T](nil)
+	if err != nil {
+		panic(err)
+	}
+	return s
+}
+
+func newServer(js *jobs, files *transfers, structured bool) *mcp.Server {
 	server := mcp.NewServer(&mcp.Implementation{Name: "workspace", Version: "1"}, &mcp.ServerOptions{
 		Instructions: instructions(),
 		Capabilities: &mcp.ServerCapabilities{Tools: &mcp.ToolCapabilities{}},
 	})
 	yes, no := true, false
+	var runSchema, outputSchema, stopSchema any
+	if structured {
+		runSchema = schema[jobRead]()
+		outputSchema = &jsonschema.Schema{Type: "object", OneOf: []*jsonschema.Schema{schema[jobRead](), schema[jobList]()}}
+		stopSchema = schema[stopResult]()
+	}
+	jobReply := func(text string, data any) (*mcp.CallToolResult, any, error) {
+		if !structured {
+			data = nil
+		}
+		return reply(text), data, nil
+	}
 
 	mcp.AddTool(server, &mcp.Tool{
-		Name: "run",
+		Name:         "run",
+		OutputSchema: runSchema,
 		Description: "Run a shell command in the workspace. Returns its output (stdout and stderr together) and exit code. " +
 			"If it takes longer than wait_seconds, it goes on as a job and you get a job id for 'output' and 'stop'. " +
 			"Processes left in the background (cmd &) also stay until they end, you stop the job, or its time limit passes. " +
@@ -103,50 +125,51 @@ func newServer(js *jobs, files *transfers) *mcp.Server {
 			// Usually everything has ended with the command; otherwise let its last output arrive.
 			j.wait(ctx, j.done, 200*time.Millisecond)
 		}
-		return reply(runReply(j)), nil, nil
+		read := j.read(nil, true)
+		return jobReply(read.text(true), read)
 	})
 
 	mcp.AddTool(server, &mcp.Tool{
-		Name: "output",
+		Name:         "output",
+		OutputSchema: outputSchema,
 		Description: "Read the output of a job and see whether it still runs. Without a job id, list all jobs. " +
 			"Each call returns up to 24 kB and continues where the last one ended.",
 		Annotations: &mcp.ToolAnnotations{Title: "Read job output", ReadOnlyHint: true, OpenWorldHint: &no},
 	}, func(ctx context.Context, req *mcp.CallToolRequest, in outputInput) (*mcp.CallToolResult, any, error) {
 		record(req, "output job=%q", in.Job)
 		if in.Job == "" {
-			lines := []string{}
+			list := jobList{Jobs: []listedJob{}}
 			for _, j := range js.all() {
-				lines = append(lines, j.state()+": "+shorten(strings.ReplaceAll(j.command, "\n", " "), 120))
+				list.Jobs = append(list.Jobs, listedJob{j.status(), shorten(strings.ReplaceAll(j.command, "\n", " "), 120)})
 			}
-			if len(lines) == 0 {
-				return reply("No jobs."), nil, nil
-			}
-			return reply(shorten(strings.Join(lines, "\n"), maxReply)), nil, nil
+			return jobReply(list.text(), list)
 		}
 		j, err := js.find(in.Job)
 		if err != nil {
 			return nil, nil, err
 		}
 		j.wait(ctx, j.done, waitTime(in.WaitSeconds))
-		text, err := outputReply(j, in.Offset)
-		if err != nil {
-			return nil, nil, err
+		read := j.read(in.Offset, false)
+		if read.ReadError != "" {
+			return nil, nil, errors.New(read.ReadError)
 		}
-		return reply(text), nil, nil
+		return jobReply(read.text(false), read)
 	})
 
 	mcp.AddTool(server, &mcp.Tool{
-		Name:        "stop",
-		Description: "Stop a job and every process it started. They get 3 seconds to end by themselves.",
-		Annotations: &mcp.ToolAnnotations{Title: "Stop a job", DestructiveHint: &yes, IdempotentHint: true, OpenWorldHint: &no},
+		Name:         "stop",
+		OutputSchema: stopSchema,
+		Description:  "Stop a job and every process it started. They get 3 seconds to end by themselves.",
+		Annotations:  &mcp.ToolAnnotations{Title: "Stop a job", DestructiveHint: &yes, IdempotentHint: true, OpenWorldHint: &no},
 	}, func(ctx context.Context, req *mcp.CallToolRequest, in stopInput) (*mcp.CallToolResult, any, error) {
 		record(req, "stop job=%q", in.Job)
 		j, err := js.find(in.Job)
 		if err != nil {
 			return nil, nil, err
 		}
-		js.stop(j, "by request")
-		return reply(j.state()), nil, nil
+		js.stop(j, byRequest)
+		status := j.status()
+		return jobReply(status.String(), stopResult{status})
 	})
 
 	mcp.AddTool(server, &mcp.Tool{
@@ -265,50 +288,6 @@ func shorten(text string, max int) string {
 		return text
 	}
 	return fmt.Sprintf("%s… (%d bytes more)", strings.ToValidUTF8(text[:max], ""), len(text)-max)
-}
-
-func runReply(j *job) string {
-	size := j.length()
-	state := j.state()
-	var text string
-	var next int64
-	var err error
-	if size <= maxReply {
-		text, next, err = j.read(0, maxReply)
-	} else {
-		var tail string
-		text, next, err = j.read(0, headReply)
-		if err == nil {
-			tail, _, err = j.read(size-(maxReply-headReply), maxReply-headReply)
-		}
-		text += fmt.Sprintf("\n[… %d bytes left out; read them with output job=%s offset=%d …]\n%s", size-maxReply, j.id, headReply, tail)
-	}
-	if err != nil {
-		return state + "\n" + err.Error()
-	}
-	j.position(next)
-	return state + "\n" + text
-}
-
-func outputReply(j *job, offset *int64) (string, error) {
-	state, size := j.state(), j.length()
-	from := j.position(-1)
-	if offset != nil {
-		from = *offset
-		if from < 0 {
-			from = max(size+from, 0)
-		}
-	}
-	text, next, err := j.read(from, maxReply)
-	if err != nil {
-		return "", err
-	}
-	j.position(next)
-	more := ""
-	if next < size {
-		more = fmt.Sprintf("\n[… %d bytes more; call output again …]", size-next)
-	}
-	return fmt.Sprintf("%s\nbytes %d to %d:\n%s%s", state, from, next, text, more), nil
 }
 
 // write runs writeFile in a process of its own, locked in like a job: the server can reach more than the agent,

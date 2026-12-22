@@ -311,11 +311,16 @@ mcp_call() {
   docker exec "$1" sh -euc '
     token="$1" tool="$2"
     shift 2
+    results="" filter=".result.content[0].text"
+    if [ "${1:-}" = --structured ]; then
+      results=structured filter="$2"
+      shift 2
+    fi
     jq -n --arg tool "$tool" "$@" "{jsonrpc: \"2.0\", id: 1, method: \"tools/call\",
         params: {name: \$tool, arguments: (\$ARGS.named | del(.tool))}}" |
       curl --noproxy "*" -sS --max-time 60 -H "Authorization: Bearer $token" -H "Content-Type: application/json" \
-        -H "Accept: application/json, text/event-stream" --data-binary @- http://127.0.0.1:8080/mcp |
-      jq -r ".result.content[0].text"
+        -H "Workspace-Results: $results" -H "Accept: application/json, text/event-stream" --data-binary @- http://127.0.0.1:8080/mcp |
+      jq -r "$filter"
   ' sh "${@:2}" 2>&1
 }
 
@@ -478,7 +483,9 @@ $scenario"
   fi
 
   # A new process has the name of the shell until it becomes sleep, so wait for both, at most 5 seconds.
-  out="$(mcp_run "$cid" "$token" '
+  out="$(mcp_call "$cid" "$token" run --structured '
+    .result | select(.structuredContent.job.state == "running" and .structuredContent.job.exit_code == 0
+      and .structuredContent.chunks[0].text == "2\n") | .structuredContent.job.id, .content[0].text' --arg command '
     (setsid sleep 4242 &) ; (setsid sleep 4242 &)
     for _ in $(seq 50); do
       [ "$(pgrep -c -f "^sleep 4242")" -lt 2 ] || break
@@ -486,7 +493,9 @@ $scenario"
     done
     pgrep -c -f "^sleep 4242"')"
   out="$out
-$(mcp_call "$cid" "$token" stop --arg job "$(sed -n '1s/^job \([^:]*\):.*/\1/p' <<< "$out")")
+$(mcp_call "$cid" "$token" stop --structured '
+  .result | select(.structuredContent.job.state == "stopped" and .structuredContent.job.stop_reason == "request")
+  | .content[0].text' --arg job "$(head -n 1 <<< "$out")")
 $(docker exec "$cid" sh -c '! pgrep -f "^sleep 4242" || echo LEFT')"
   if grep -qx 2 <<< "$out" && grep -q 'stopped: by request' <<< "$out" && ! grep -q LEFT <<< "$out"; then
     pass "stopping a job ends detached processes too"

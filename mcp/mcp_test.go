@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -199,41 +200,69 @@ func TestJobs(t *testing.T) {
 		}
 		return j
 	}
-	expect := func(j *job, within time.Duration, state, output string) {
+	session := connect(t, testServer(t, js), "2025-11-25", "structured")
+	expect := func(j *job, within time.Duration, state, output, reason string) map[string]any {
 		t.Helper()
 		if !j.wait(context.Background(), j.done, within) {
-			t.Fatalf("%q still runs: %s", j.command, j.state())
+			t.Fatalf("%q still runs", j.command)
 		}
-		text, _, _ := j.read(0, 1000)
-		if !strings.Contains(j.state(), state) || !strings.Contains(text, output) {
-			t.Errorf("%q: %s\n%s", j.command, j.state(), text)
+		text, data := jobCall(t, session, "output", map[string]any{"job": j.id, "offset": 0})
+		status := data["job"].(map[string]any)
+		if !strings.Contains(text, state) || !strings.Contains(text, output) || status["id"] != j.id || status["elapsed_ms"] == nil {
+			t.Errorf("%q: %v\n%s", j.command, status, shorten(text, 500))
+		}
+		if reason == "" {
+			if status["state"] != "finished" || status["stop_reason"] != nil {
+				t.Error(status)
+			}
+		} else if status["state"] != "stopped" || status["stop_reason"] != reason {
+			t.Error(status)
 		}
 		if left := descendants(processes(), os.Getpid(), nil); len(left) != 0 {
 			t.Errorf("%q left processes: %v", j.command, left)
 		}
+		return status
 	}
 
-	expect(start("cat; echo err >&2; exit 3", "some input", time.Minute), 5*time.Second, "exit code 3", "some inputerr")
-	expect(start("kill -9 $$", "", time.Minute), 5*time.Second, "ended by signal 9 (SIGKILL)", "")
+	failed := expect(start("cat; echo err >&2; exit 3", "some input", time.Minute), 5*time.Second, "exit code 3", "some inputerr", "")
+	if failed["exit_code"] != json.Number("3") || failed["signal"] != nil {
+		t.Error(failed)
+	}
+	killed := expect(start("kill -9 $$", "", time.Minute), 5*time.Second, "ended by signal 9 (SIGKILL)", "", "")
+	if killed["signal"] != json.Number("9") || killed["exit_code"] != nil {
+		t.Error(killed)
+	}
 
 	detached := start("setsid sh -c 'sleep 60 & sleep 60' & disown; echo started", "", time.Minute)
 	if !detached.wait(context.Background(), detached.exited, 5*time.Second) || detached.wait(context.Background(), detached.done, 300*time.Millisecond) {
-		t.Errorf("a detached process must keep the job: %s", detached.state())
+		t.Error("a detached process must keep the job")
 	}
-	js.stop(detached, "by request")
-	expect(detached, time.Second, "stopped: by request", "started")
+	args := map[string]any{"job": detached.id}
+	text, data := jobCall(t, session, "output", args)
+	status := data["job"].(map[string]any)
+	if status["state"] != "running" || status["exit_code"] != json.Number("0") || !strings.Contains(text, "processes it started still run") {
+		t.Error(text, status)
+	}
+	_, stopped := jobCall(t, session, "stop", args)
+	if stopped["job"].(map[string]any)["stop_reason"] != "request" {
+		t.Error(stopped)
+	}
+	expect(detached, time.Second, "stopped: by request", "started", "request")
 
-	expect(start("trap '' TERM; while :; do setsid sleep 60 & sleep 0.01; done", "", time.Second), 15*time.Second, "time limit of 1s", "")
-	expect(start("yes", "", time.Minute), 15*time.Second, "more than 1 MB of output", "y\ny\n")
+	expect(start("trap '' TERM; while :; do setsid sleep 60 & sleep 0.01; done", "", time.Second), 15*time.Second, "time limit of 1s", "", "time_limit")
+	expect(start("yes", "", time.Minute), 15*time.Second, "more than 1 MB of output", "y\ny\n", "output_limit")
 	// A job runs as the same user as its supervisor, so it can kill or freeze it.
-	expect(start("setsid sleep 60 & kill -9 $PPID; sleep 60", "", time.Minute), 15*time.Second, "ended without an exit code", "")
-	expect(start("setsid sleep 60 & kill -STOP $PPID; sleep 60", "", time.Second), 20*time.Second, "time limit of 1s", "")
+	lost := expect(start("setsid sleep 60 & kill -9 $PPID; sleep 60", "", time.Minute), 15*time.Second, "ended without an exit code", "", "")
+	if lost["exit_code"] != nil || lost["signal"] != nil {
+		t.Error(lost)
+	}
+	expect(start("setsid sleep 60 & kill -STOP $PPID; sleep 60", "", time.Second), 20*time.Second, "time limit of 1s", "", "time_limit")
 
 	if got := len(js.all()); got > small.kept+1 {
 		t.Errorf("%d jobs remembered", got)
 	}
 	for range small.running {
-		defer js.stop(start("sleep 60", "", time.Minute), "end of test")
+		defer js.stop(start("sleep 60", "", time.Minute), byRequest)
 	}
 	if _, err := js.start("true", agentFolder, "", time.Minute); err == nil {
 		t.Error("more jobs than allowed")
@@ -595,39 +624,178 @@ func TestKeyctlIsRefused(t *testing.T) {
 	}
 }
 
-type withToken struct{}
+type withToken struct{ results string }
 
-func (withToken) RoundTrip(r *http.Request) (*http.Response, error) {
+func (h withToken) RoundTrip(r *http.Request) (*http.Response, error) {
 	r = r.Clone(r.Context())
 	r.Header.Set("Authorization", "Bearer "+testToken)
+	if h.results != "" {
+		r.Header.Set("Workspace-Results", h.results)
+	}
 	return http.DefaultTransport.RoundTrip(r)
+}
+
+func connect(t *testing.T, server *httptest.Server, version, results string) *mcp.ClientSession {
+	t.Helper()
+	client := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil)
+	session, err := client.Connect(t.Context(), &mcp.StreamableClientTransport{
+		Endpoint: server.URL, HTTPClient: &http.Client{Transport: withToken{results}},
+	}, &mcp.ClientSessionOptions{ProtocolVersion: version})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { session.Close() })
+	return session
+}
+
+func callTool(t *testing.T, session *mcp.ClientSession, name string, args map[string]any) *mcp.CallToolResult {
+	t.Helper()
+	result, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: name, Arguments: args})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return result
+}
+
+func jobCall(t *testing.T, session *mcp.ClientSession, name string, args map[string]any) (string, map[string]any) {
+	t.Helper()
+	result := callTool(t, session, name, args)
+	data, ok := result.StructuredContent.(map[string]any)
+	if !ok || result.IsError || len(result.Content) != 1 {
+		t.Fatalf("%s: expected text and a structured result, got %+v", name, result)
+	}
+	return result.Content[0].(*mcp.TextContent).Text, data
 }
 
 // Clients of the current protocol revision and of those with the initialize handshake must both work.
 func TestProtocolRevisions(t *testing.T) {
 	server := testServer(t, &jobs{})
 	for _, version := range []string{"2025-06-18", "2025-11-25", "2026-07-28"} {
-		client := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil)
-		session, err := client.Connect(context.Background(), &mcp.StreamableClientTransport{
-			Endpoint: server.URL, HTTPClient: &http.Client{Transport: withToken{}},
-		}, &mcp.ClientSessionOptions{ProtocolVersion: version})
-		if err != nil {
-			t.Fatalf("%s: %v", version, err)
+		for _, header := range []string{"", "structured", "unknown"} {
+			t.Run(version+"/"+header, func(t *testing.T) {
+				session := connect(t, server, version, header)
+				tools, err := session.ListTools(t.Context(), nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var names []string
+				for _, tool := range tools.Tools {
+					names = append(names, tool.Name)
+					jobTool := tool.Name == "run" || tool.Name == "output" || tool.Name == "stop"
+					if (tool.OutputSchema != nil) != (jobTool && header == "structured") {
+						t.Errorf("%s: wrong output schema presence", tool.Name)
+					}
+				}
+				if got := fmt.Sprint(names); got != "[download output run stop upload write]" {
+					t.Errorf("tools %s", got)
+				}
+				if got := session.InitializeResult(); got.ProtocolVersion != version || !strings.Contains(got.Instructions, agentFolder) {
+					t.Errorf("negotiated %s", got.ProtocolVersion)
+				}
+				list := callTool(t, session, "output", map[string]any{})
+				if list.IsError || list.Content[0].(*mcp.TextContent).Text != "No jobs." {
+					t.Error(list)
+				}
+				if header == "structured" {
+					if !reflect.DeepEqual(list.StructuredContent, map[string]any{"jobs": []any{}}) {
+						t.Error("empty list", list.StructuredContent)
+					}
+				} else if list.StructuredContent != nil {
+					t.Error("unexpected structure", list)
+				}
+				failed := callTool(t, session, "run", map[string]any{"command": " "})
+				if !failed.IsError || failed.StructuredContent != nil || failed.Content[0].(*mcp.TextContent).Text != "command is empty" {
+					t.Error(failed)
+				}
+			})
 		}
-		tools, err := session.ListTools(context.Background(), nil)
-		if err != nil {
-			t.Fatalf("%s: %v", version, err)
+	}
+}
+
+func TestJobPages(t *testing.T) {
+	if _, err := os.Stat(agentFolder); err != nil {
+		t.Skip(err)
+	}
+	js, err := newJobs("/etc/workspace/config.env", t.TempDir(), defaultLimits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := testServer(t, js)
+	session := connect(t, server, "2026-07-28", "structured")
+	_, empty := jobCall(t, session, "run", map[string]any{"command": "true"})
+	if !reflect.DeepEqual(empty["chunks"], []any{}) || empty["next_offset"] != json.Number("0") {
+		t.Error(empty)
+	}
+	text, read := jobCall(t, session, "run", map[string]any{"command": "printf '%060000d' 0"})
+	status := read["job"].(map[string]any)
+	id := status["id"].(string)
+	if !strings.Contains(text, "36000 bytes left out") || status["output_bytes"] != json.Number("60000") || read["next_offset"] != json.Number("8000") {
+		t.Fatal(status)
+	}
+	chunks := read["chunks"].([]any)
+	chunk := func(item any, start, end int) {
+		t.Helper()
+		c := item.(map[string]any)
+		if c["start"] != json.Number(fmt.Sprint(start)) || c["end"] != json.Number(fmt.Sprint(end)) || c["text"] != strings.Repeat("0", end-start) || c["lossy"] != false {
+			t.Errorf("wrong chunk for [%d,%d)", start, end)
 		}
-		var names []string
-		for _, tool := range tools.Tools {
-			names = append(names, tool.Name)
+	}
+	chunk(chunks[0], 0, 8000)
+	chunk(chunks[1], 44000, 60000)
+	plain := connect(t, server, "2026-07-28", "")
+	page := callTool(t, plain, "output", map[string]any{"job": id})
+	if page.StructuredContent != nil || !strings.Contains(page.Content[0].(*mcp.TextContent).Text, "bytes 8000 to 32000:") {
+		t.Fatal("wrong shared cursor")
+	}
+	for _, test := range []struct {
+		offset     any
+		start, end int
+	}{{nil, 32000, 56000}, {-2, 59998, 60000}, {60001, 60001, 60001}, {0, 0, 24000}, {nil, 24000, 48000}} {
+		args := map[string]any{"job": id}
+		if test.offset != nil {
+			args["offset"] = test.offset
 		}
-		if got := fmt.Sprint(names); got != "[download output run stop upload write]" {
-			t.Errorf("%s: tools %s", version, got)
+		text, read = jobCall(t, session, "output", args)
+		chunks = read["chunks"].([]any)
+		if read["next_offset"] != json.Number(fmt.Sprint(test.end)) || !strings.Contains(text, fmt.Sprintf("bytes %d to %d:", test.start, test.end)) {
+			t.Error(test)
 		}
-		if got := session.InitializeResult(); got.ProtocolVersion != version || !strings.Contains(got.Instructions, agentFolder) {
-			t.Errorf("%s: negotiated %s", version, got.ProtocolVersion)
+		if test.start < test.end {
+			chunk(chunks[0], test.start, test.end)
+		} else if len(chunks) != 0 {
+			t.Error(chunks)
 		}
-		session.Close()
+	}
+	text, read = jobCall(t, session, "run", map[string]any{"command": "printf '\\377\\376'"})
+	invalid := read["chunks"].([]any)[0].(map[string]any)
+	if invalid["text"] != "�" || invalid["lossy"] != true || read["next_offset"] != json.Number("2") || !strings.HasSuffix(text, "\n�") {
+		t.Error(text, read)
+	}
+	_, list := jobCall(t, session, "output", map[string]any{})
+	entries := list["jobs"].([]any)
+	if len(entries) != 3 || entries[1].(map[string]any)["command_preview"] != "printf '%060000d' 0" {
+		t.Error(list)
+	}
+
+	// Put only this test's logs in a writable directory to force eviction before run replies.
+	dir, err := os.MkdirTemp(tmpDir, "logs-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(dir)
+	evicted, err := newJobs("/etc/workspace/config.env", dir, defaultLimits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	session = connect(t, testServer(t, evicted), "2025-11-25", "structured")
+	id = evicted.prefix + "-1"
+	text, read = jobCall(t, session, "run", map[string]any{"command": "unlink " + filepath.Join(dir, id)})
+	const forgotten = "the output of this job was forgotten"
+	if read["job"].(map[string]any)["id"] != id || read["read_error"] != forgotten || !strings.HasSuffix(text, forgotten) || !reflect.DeepEqual(read["chunks"], []any{}) || read["next_offset"] != json.Number("0") {
+		t.Error(text, read)
+	}
+	failed := callTool(t, session, "output", map[string]any{"job": id})
+	if !failed.IsError || failed.StructuredContent != nil || failed.Content[0].(*mcp.TextContent).Text != forgotten {
+		t.Error(failed)
 	}
 }
