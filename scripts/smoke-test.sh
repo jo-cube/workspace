@@ -447,6 +447,16 @@ $(docker exec "$cid" awk 'FNR > 1 && $4 == "0A" { sub(/.*:/, "", $2); if ($2 != 
     fail "a program of the agent on port 8888 does not appear at /lab" "$out"
   fi
 
+  # The guide's check before a callback is sent on. The agent has 127.0.0.1:3000, the owner's program another address.
+  scenario="$(sed -n '/^ *ss /s/3001/3000/p' "$ROOT_DIR/docs/tools.md")"
+  out="$(docker exec --user dev "$cid" sh -c "(timeout 10 nc -l 127.0.0.2 3000 >/dev/null 2>&1 &); sleep 0.5; $scenario" 2>&1)" || true
+  if grep -q '127\.0\.0\.2:3000 .*"nc"' <<< "$out" && grep '127\.0\.0\.1:3000 ' <<< "$out" | grep -qv users:; then
+    pass "the listener check for logins names the owner's program and shows the agent's without a name"
+  else
+    fail "the listener check for logins names the owner's program and shows the agent's without a name" "$scenario
+$out"
+  fi
+
   # A login of the owner: the program prints its address, the browser's redirect comes back through the port.
   out="$(docker exec --user dev "$cid" sh -c '
     (caddy respond --listen 127.0.0.1:3001 --body "received {http.request.uri}" >/dev/null 2>&1 &)

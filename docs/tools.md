@@ -112,9 +112,9 @@ before starting a fresh login.
 the editor's `BROWSER` directly. The bundled `xdg-open` tries it for HTTP and
 HTTPS links and usually prints the address in the terminal even when the CLI
 hides standard error. Without a terminal, the address is always on standard
-error, whatever the browser helper reports. Installing `xdg-utils` replaces this opener. If there's no
-link either, cancel and check the CLI's help for a device code or an option
-to print the link.
+error, whatever the browser helper reports. Installing `xdg-utils` replaces
+this opener. If there's no link either, cancel and check the CLI's help for a
+device code or an option to print the link.
 
 **Browser stuck at `localhost` or `127.0.0.1` after sign-in?** Your browser
 sent the callback to your computer while the CLI is waiting inside the
@@ -123,15 +123,26 @@ workspace. Leave the CLI running. When the login link includes a loopback
 If [`CS_DISABLE_PROXY=1`](settings.md#services), this route is disabled.
 Use a device code if available.
 
-1. In a second editor terminal, check the listener. Replace `3001` with
+1. In a second editor terminal, check who listens. Replace `3001` with
    the port in the failed callback address.
 
    ```bash
-   lsof -nP -iTCP:3001 -sTCP:LISTEN
+   ss -ltnp 'sport = :3001'
    ```
 
-   Check the command and PID on the `LISTEN` line. **Stop if you can't
-   confirm that your CLI owns the listener.**
+   This lists every listener in the container, but names only your own
+   programs. A good line looks like this.
+
+   ```text
+   LISTEN 0 511 127.0.0.1:3001 0.0.0.0:* users:(("node",pid=1234,fd=20))
+   ```
+
+   - **Every `LISTEN` line must name your CLI.** If one has no name, stop and
+     cancel the login. It can be the agent's. For a general name like `node`,
+     check `ps -fp 1234`. No line means that the CLI no longer waits.
+   - **One line must show `127.0.0.1:3001`, `0.0.0.0:3001` or `*:3001`,** or
+     `[::ffff:127.0.0.1]:3001` as Java does. The proxy can't reach a CLI that
+     has only `[::1]:3001` or `[::]:3001`. Use a device code.
 
 2. In the browser address bar, replace the callback's scheme, host and
    port with the workspace's HTTPS address and `/code/proxy/<port>`.
