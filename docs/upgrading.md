@@ -15,7 +15,8 @@ Updating your checkout leaves the running image unchanged. Check the
   and rebuild your overlay.
 
 **Copied the v2.1.0 enterprise template?** You can keep it when you update
-the base. To switch to the new [shell hook](architecture.md#shell-settings),
+the base. The old startup lines can read `proxy.env` a second time, so use
+plain assignments there. To switch to the new [shell hook](architecture.md#shell-settings),
 update the base first, then take the new template Dockerfile, keeping your
 pin and local changes. The old lines appending to Bash and zsh startup
 files can go. No home volume changes are needed.

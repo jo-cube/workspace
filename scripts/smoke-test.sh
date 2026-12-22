@@ -727,11 +727,14 @@ test_jupyter_auth() {
 test_shells() {
   local img="$1" out
   if out="$(docker run --rm -t --label "$SMOKE_LABEL" --entrypoint sh "$img" -ec '
+    # Drain a redirected file list without ever waiting for input on the terminal.
+    echo "[ -t 0 ] || { echo missing terminal; cat >/dev/null; }" > /etc/profile.d/40-stdin.sh
     echo "export OVERLAY_READS=\$((\${OVERLAY_READS:-0} + 1))" > /etc/profile.d/50-smoke.sh
     touch /home/dev/.zshrc
     for shell in bash zsh; do
       for mode in -ic -lic; do
-        /command/s6-setuidgid dev env HOME=/home/dev "$shell" "$mode" "test \"\$OVERLAY_READS\" = 1"
+        /command/s6-setuidgid dev env HOME=/home/dev "$shell" "$mode" "test \"\$OVERLAY_READS\" = 1" ||
+          echo "$shell $mode did not load 50-smoke.sh exactly once"
       done
     done
   ' 2>&1)" && [ -z "$out" ]; then
