@@ -46,11 +46,14 @@ case "$1" in
 esac
 
 # Some callers discard both output streams but still have a controlling terminal.
-status=3
-if [ -t 2 ] && show_address "$1" >&2; then
-  status=0
-elif { show_address "$1" >/dev/tty; } 2>/dev/null; then
-  status=0
+status=0
+if [ -t 2 ] && show_address "$1" >&2; then :
+elif { show_address "$1" >/dev/tty; } 2>/dev/null; then :
+else
+  # Nobody may have seen the address, and a browser helper can claim success without a tab.
+  # The subshell keeps a closed pipe from ending this script.
+  (show_address "$1" >&2)
+  status=3
 fi
 
 # Run one executable, never shell text, env options or assignments.
@@ -58,9 +61,4 @@ case "$browser" in
   '' | -* | *=*) ;;
   *) env _WORKSPACE_XDG_OPEN=1 "$browser" "$1" </dev/null >/dev/null 2>&1 && exit 0 ;;
 esac
-
-# Let the caller recover when nobody may have seen the address.
-if [ "$status" -ne 0 ]; then
-  show_address "$1" >&2
-fi
 exit "$status"

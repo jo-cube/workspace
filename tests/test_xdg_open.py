@@ -58,7 +58,8 @@ class OpenerTests(unittest.TestCase):
             browser.write_text('#!/bin/sh\nprintf "%s\\n" "$#" "$@" >> "${0%/*}/calls"\n')
             browser.chmod(0o755)
             url = "https://login.example/?q=$(echo)&a='*';true"
-            self.assertEqual(detached(url, browser=browser).returncode, 0)
+            result = detached(url, browser=browser)
+            self.assertEqual((result.returncode, result.stderr.splitlines().count(url)), (0, 1))
             status, visible = in_terminal(True, browser)
             self.assertEqual((status, visible.splitlines().count(LOGIN)), (0, 1))
             self.assertIn("/code/proxy/9501", visible)
@@ -71,10 +72,35 @@ class OpenerTests(unittest.TestCase):
             for failed in (browser, OPENER, "eval", f"{browser} --flag"):
                 with self.subTest(browser=failed):
                     result = detached(url, browser=failed)
-                    self.assertEqual(result.returncode, 3)
-                    self.assertIn(url, result.stderr.splitlines())
+                    self.assertEqual((result.returncode, result.stderr.splitlines().count(url)), (3, 1))
                     status, visible = in_terminal(True, failed)
                     self.assertEqual((status, visible.splitlines().count(LOGIN)), (0, 1))
+
+    def test_address_does_not_wait_for_the_browser(self):
+        with tempfile.TemporaryDirectory() as directory:
+            browser = Path(directory) / "browser"
+            browser.write_text("#!/bin/sh\nexec sleep 60\n")
+            browser.chmod(0o755)
+            opener = subprocess.Popen(["sh", OPENER, LOGIN], start_new_session=True, stderr=subprocess.PIPE,
+                                      env={"PATH": os.defpath, "BROWSER": str(browser)}, text=True)
+            try:
+                with self.assertRaises(subprocess.TimeoutExpired):
+                    opener.communicate(timeout=2)
+            finally:
+                os.killpg(opener.pid, signal.SIGKILL)
+            self.assertEqual(opener.communicate()[1].splitlines().count(LOGIN), 1)
+
+    def test_browser_opens_even_if_nobody_reads_standard_error(self):
+        with tempfile.TemporaryDirectory() as directory:
+            browser = Path(directory) / "browser"
+            browser.write_text('#!/bin/sh\n: > "${0%/*}/opened"\n')
+            browser.chmod(0o755)
+            reader, writer = os.pipe()
+            os.close(reader)
+            with os.fdopen(writer, "wb") as closed:
+                subprocess.run(["sh", OPENER, LOGIN], start_new_session=True, stderr=closed,
+                               env={"PATH": os.defpath, "BROWSER": str(browser)}, timeout=5)
+            self.assertTrue((browser.parent / "opened").exists())
 
     def test_hint_only_for_a_loopback_redirect_with_a_valid_port(self):
         base = "http://login.example/?a=b&redirect_uri="

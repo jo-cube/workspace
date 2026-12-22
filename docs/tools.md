@@ -110,8 +110,9 @@ before starting a fresh login.
 
 **No browser tab?** Open the login link shown in the terminal. Some CLIs use
 the editor's `BROWSER` directly. The bundled `xdg-open` tries it for HTTP and
-HTTPS links and prints the address in the terminal even when the CLI hides
-standard error. Installing `xdg-utils` replaces this opener. If there's no
+HTTPS links and usually prints the address in the terminal even when the CLI
+hides standard error. Without a terminal, the address is always on standard
+error, whatever the browser helper reports. Installing `xdg-utils` replaces this opener. If there's no
 link either, cancel and check the CLI's help for a device code or an option
 to print the link.
 
