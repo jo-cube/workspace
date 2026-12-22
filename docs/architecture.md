@@ -275,7 +275,7 @@ handle /hello {
   is down, a program of the agent can take the port and answer on the editor's address. Let the
   startup step create a directory that only the service and Caddy can enter, such as
   `mkdir -p -m 0710 /run/hello && chown dev:caddy /run/hello`. Let the service listen on
-  `/run/hello/socket` with mode `0666`, then use `reverse_proxy unix//run/hello/socket`.
+  `/run/hello/socket` with mode `0666`, then use the route at the end of this section.
 - Caddy strips `X-Real-Ip`, `X-Scheme`, and `Forwarded` before every route. To
   tell a proxied service about HTTPS, add `header_up X-Forwarded-Proto {forwarded_proto}`
   to `reverse_proxy`. Without it, Caddy sends `http`.
@@ -291,6 +291,22 @@ handle /hello {
 
 Without any route files, Caddy logs the harmless warning `No files matching
 import glob pattern`.
+
+For a service on a Unix socket, use this route:
+
+```caddyfile
+handle /hello {
+	reverse_proxy unix//run/hello/socket {
+		transport http {
+			network_proxy none
+		}
+	}
+}
+```
+
+Without `network_proxy none`, Caddy applies the container's `HTTP_PROXY` to the socket too, even with
+`localhost` in `NO_PROXY`, and your service gets a rewritten address and the proxy's login. Leave the
+setting out of routes to other hosts that need the proxy.
 
 ### Health check
 

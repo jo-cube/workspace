@@ -41,8 +41,13 @@
 			expression `"{$ENABLE_JUPYTER:false}" == "true"`
 		}
 		handle @lab {
+			# Caddy applies HTTP_PROXY to a Unix socket too, even with localhost in NO_PROXY. Without "network_proxy none",
+			# a service gets a request written for the proxy: the full address in its first line, and the proxy's login.
 			reverse_proxy unix//run/workspace-jupyter/socket {
 				header_up X-Forwarded-Proto {forwarded_proto}
+				transport http {
+					network_proxy none
+				}
 			}
 		}
 
@@ -73,6 +78,9 @@
 			}
 			reverse_proxy unix//run/workspace/code-server.socket {
 				header_up X-Forwarded-Proto {forwarded_proto}
+				transport http {
+					network_proxy none
+				}
 			}
 		}
 
@@ -84,6 +92,9 @@
 		handle @mcp {
 			reverse_proxy unix//run/workspace-mcp/socket {
 				header_up X-Forwarded-Proto {forwarded_proto}
+				transport http {
+					network_proxy none
+				}
 			}
 		}
 

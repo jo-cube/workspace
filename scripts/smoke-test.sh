@@ -835,6 +835,11 @@ test_jupyter_proxy() {
       else
         fail "notebook kernel did not start with the expected $name"
       fi
+      # After accepting the WebSocket with 101, JupyterLab sends nothing, so curl ends at its timeout.
+      expect_status "JupyterLab accepts a WebSocket through Caddy with $name" 101 "$cid" --http1.1 --max-time 2 \
+        -H 'Authorization: token notebook-login' -H 'Connection: Upgrade' -H 'Upgrade: websocket' \
+        -H 'Sec-WebSocket-Version: 13' -H 'Sec-WebSocket-Key: c21va2Utd2Vic29ja2V0IQ==' \
+        http://127.0.0.1:8080/lab/api/events/subscribe
       if ! log="$(docker logs "$cid" 2>&1)"; then
         fail "could not read the container log for $name"
       elif [[ "$log" = *smoke-private* ]]; then
@@ -849,6 +854,26 @@ test_jupyter_proxy() {
   done
 }
 
+# HTTP_PROXY is set with a login. The editor passes on what it gets from Caddy, so a page on a forwarded port would
+# receive that login, and an address rewritten for the proxy.
+check_caddy_proxy() {
+  local cid="$1" token="$2" out
+  mcp_run "$cid" "$token" "(setsid caddy respond --listen 127.0.0.1:3000 \
+      --body 'address {http.request.uri} login <{http.request.header.Proxy-Authorization}>' >/dev/null 2>&1 &)
+    for _ in \$(seq 50); do ! curl -s -o /dev/null http://127.0.0.1:3000 || break; sleep 0.1; done" >/dev/null
+  # Never print the reply. It can contain the login, in Base64.
+  out="$(request_as_owner "$cid" '/code/proxy/3000/page?q=1')"
+  if ! grep -q '^address ' <<< "$out"; then
+    fail "a page on a forwarded port answers behind a proxy"
+  elif ! grep -qF ' login <>' <<< "$out"; then
+    fail "Caddy sent the proxy login to a page on a forwarded port"
+  elif ! grep -qF 'address /page?q=1 ' <<< "$out"; then
+    fail "Caddy changed the address of a request to a forwarded port"
+  else
+    pass "a page on a forwarded port gets neither the proxy login nor a changed address"
+  fi
+}
+
 check_overlay_log() {
   local cid="$1" base="$2" log
   if [ "$base" = "$(image_for full)" ] && ! wait_for_jupyter "$cid"; then
@@ -861,8 +886,8 @@ check_overlay_log() {
     fail "proxy password appeared in the overlay log"
   elif ! grep -qxF 'workspace: MCP skips HTTPS_PROXY because it may contain credentials' <<< "$log"; then
     fail "missing MCP warning for HTTPS_PROXY"
-  elif ! grep -qxF 'workspace: MCP skips http_proxy because it may contain credentials' <<< "$log"; then
-    fail "missing MCP warning for http_proxy"
+  elif ! grep -qxF 'workspace: MCP skips HTTP_PROXY because it may contain credentials' <<< "$log"; then
+    fail "missing MCP warning for HTTP_PROXY"
   elif ! docker exec "$cid" test ! -s /run/workspace/notice; then
     fail "unexpected launcher notice with proxy credentials"
   else
@@ -892,10 +917,10 @@ test_enterprise_proxy() {
     --tag "$SMOKE_ENTERPRISE_IMAGE" "$context"
   # Pass the synthetic credentials by name. Keep their values out of commands and failure output.
   cid="$(unset NO_PROXY
-    HTTPS_PROXY=http://user:smoke-private@proxy.invalid http_proxy=http://user:smoke-private@proxy.invalid \
+    HTTP_PROXY=http://user:smoke-private@proxy.invalid HTTPS_PROXY=http://user:smoke-private@proxy.invalid \
       docker run -d --label "$SMOKE_LABEL" -e "MCP_TOKEN=$token" -e PASSWORD=mcp-password-0123456789 \
-        -e MCP_MAX_WAIT_SECONDS=2 -e HTTP_PROXY=http://container.invalid:8080 -e HTTPS_PROXY -e NO_PROXY \
-        -e http_proxy -e https_proxy= -e no_proxy=localhost,127.0.0.1 "$SMOKE_ENTERPRISE_IMAGE")"
+        -e MCP_MAX_WAIT_SECONDS=2 -e HTTP_PROXY -e HTTPS_PROXY -e NO_PROXY \
+        -e http_proxy=http://container.invalid:8080 -e https_proxy= -e no_proxy=localhost,127.0.0.1 "$SMOKE_ENTERPRISE_IMAGE")"
   wait_for_url "$cid" http://127.0.0.1:8080/health || true
   out="$(mcp_initialize "$cid" "$token" .result.serverInfo.version)"
   if [ "$out" = "$(docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.version"}}' "$base")" ]; then
@@ -921,9 +946,9 @@ test_enterprise_proxy() {
     fail "MCP caps a 50 second wait at 2 seconds and the command finishes"
   fi
   if ! out="$(mcp_run "$cid" "$token" '
-    test "$HTTP_PROXY" = http://container.invalid:8080 && test "$no_proxy" = localhost,127.0.0.1 &&
+    test "$http_proxy" = http://container.invalid:8080 && test "$no_proxy" = localhost,127.0.0.1 &&
       test "${https_proxy-unset}" = "" && echo preserved
-    test -z "${NO_PROXY+x}${HTTPS_PROXY+x}${http_proxy+x}" && echo filtered
+    test -z "${NO_PROXY+x}${HTTPS_PROXY+x}${HTTP_PROXY+x}" && echo filtered
     if ! grep -aqs "smoke-pr[i]vate" /proc/[0-9]*/cmdline /proc/[0-9]*/environ /run/workspace/app.env /run/s6/basedir/env/*; then
       echo private
     fi')"; then
@@ -939,6 +964,7 @@ test_enterprise_proxy() {
   else
     pass "MCP keeps plain and empty proxies and hides credentials"
   fi
+  check_caddy_proxy "$cid" "$token"
   check_overlay_log "$cid" "$base"
   if docker exec -t "$cid" sh -c "$(cat <<'EOF'
 set -eu

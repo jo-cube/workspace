@@ -21,6 +21,10 @@ update the base first, then take the new template Dockerfile, keeping your
 pin and local changes. The old lines appending to Bash and zsh startup
 files can go. No home volume changes are needed.
 
+**Added a route to a Unix socket?** If your container sets `HTTP_PROXY`, add
+[`network_proxy none`](architecture.md#route) to that route. Without it, your
+service receives the proxy's login.
+
 **Go downloads on `platform` and `full`.** A fresh cache needs no action.
 An existing `/cache` volume hides the image's directories and may still
 contain files owned by root. If `go get` reports `permission denied` under
