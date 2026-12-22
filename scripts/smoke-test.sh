@@ -1192,6 +1192,15 @@ test_code() {
   else
     fail "Caddyfile is formatted" "$out"
   fi
+  # Without this setting, Caddy writes a request to a socket for HTTP_PROXY and adds the login of that proxy.
+  if out="$(docker exec "$cid" caddy adapt --config /etc/caddy/Caddyfile 2>/dev/null | docker exec -i "$cid" jq -r '
+      [.. | objects | select(.handler? == "reverse_proxy")] | if length == 0 then "no routes found" else .[] end |
+      strings, (objects | select(.transport.network_proxy.from? != "none") | .upstreams[]?.dial | select(startswith("unix/")))
+    ')" && [ -z "$out" ]; then
+    pass "every route to a socket has network_proxy none"
+  else
+    fail "every route to a socket has network_proxy none" "$out"
+  fi
   if docker exec "$cid" curl --noproxy '*' -fsS --max-time 5 http://127.0.0.1:8080/code/healthz &>/dev/null; then
     pass "code-server health endpoint responding"
   else
