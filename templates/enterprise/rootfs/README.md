@@ -20,6 +20,6 @@ If MCP may be on, let a service behind a route listen on a Unix socket. The
 agent can take the port while the service is down.
 [Route](https://github.com/jo-cube/workspace/blob/main/docs/architecture.md#route) shows how.
 
-Use only `etc/` and `usr/local/`. Every directory you create here gets mode 0755 in the
-image, also where the image has a stricter one, and files under `home/dev/` reach
-new home volumes only. Never put secrets here.
+Use only `etc/` and `usr/local/`. Files and new directories get mode 0755 even
+from a private checkout. Existing directories keep their permissions. Never
+put secrets here.

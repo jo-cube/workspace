@@ -809,6 +809,11 @@ test_overlay_hooks() {
   mkdir "$context"
   (cd "$ROOT_DIR/templates/enterprise" && cp -R Dockerfile .dockerignore config rootfs "$context/")
   cp -R "$ROOT_DIR/tests/fixtures/overlay/etc" "$context/rootfs/"
+  # A private checkout with no executable bits. The base already protects /etc/ssl/private.
+  mkdir -p "$context/rootfs/etc/ssl/private"
+  touch "$context/rootfs/etc/ssl/private/marker"
+  find "$context/rootfs" -type d -exec chmod 0700 {} +
+  find "$context/rootfs" -type f -exec chmod 0600 {} +
   BUILDX_BUILDER='' docker build --build-arg BASE_IMAGE="$base" \
     --tag "$SMOKE_OVERLAY_IMAGE" "$context"
   # A careless snippet: both directives would win over ours if Caddy sorted them.
@@ -823,6 +828,16 @@ test_overlay_hooks() {
     pass "overlay container is healthy"
   else
     fail "overlay container is healthy" "$(docker logs "$cid" 2>&1)"
+  fi
+  if docker exec "$cid" sh -ec '
+    test "$(stat -c %a /etc/ssl/private)" = 700
+    test -f /etc/ssl/private/marker
+    for path in /etc/cont-init.d/50-hello /etc/s6-overlay/s6-rc.d/hello /etc/s6-overlay/s6-rc.d/hello/run; do
+      test "$(stat -c %u:%g:%a "$path")" = 0:0:755
+    done'; then
+    pass "overlay scripts and new directories are usable and private directories stay private"
+  else
+    fail "overlay file or directory modes"
   fi
   log="$(docker logs "$cid" 2>&1)"
   if awk '/cont-init: info: running .*\/50-hello$/ { if (started) exit 1; runs++ }

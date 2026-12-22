@@ -31,6 +31,9 @@ COPY config/git/gitconfig /etc/gitconfig
 COPY config/registry/ /etc/enterprise/registry/
 
 # Tools, startup steps, services, routes, and health checks; see rootfs/README.md.
-# The mode makes scripts executable and keeps existing directories readable, whatever the checkout has.
-COPY --chmod=0755 rootfs/ /
+# Set modes in staging. cp creates readable directories but leaves existing directory modes alone.
+COPY rootfs/ /tmp/enterprise-rootfs/
+RUN chmod -R 0755 /tmp/enterprise-rootfs \
+    && cp -R --remove-destination /tmp/enterprise-rootfs/. / \
+    && rm -r /tmp/enterprise-rootfs
 RUN caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
