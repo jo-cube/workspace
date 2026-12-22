@@ -21,6 +21,12 @@ before you switch.
 Most installations need no preparation. The following parts apply if they match
 your setup.
 
+### You use a proxy that needs a login
+
+**A login in `HTTP_PROXY` or `http_proxy` should be changed after the upgrade.**
+In v2.1.0, it could appear in the container log of `full` and reach programs on
+forwarded ports. This version keeps it out of both.
+
 ### You have an image of your own
 
 **Scripts in `/etc/profile.d` now run in more shells.** Until now, zsh and
