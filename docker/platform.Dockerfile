@@ -242,4 +242,6 @@ RUN set -eux; \
     rm "yq_linux_${TARGETARCH}" yq-checksums-bsd; \
     yq --version
 
+# COPY --chmod would also give newly created parent directories mode 0644.
+RUN install -d -m 0755 /usr/local/share/workspace/help
 COPY --chmod=0644 config/help/jvm.md /usr/local/share/workspace/help/
