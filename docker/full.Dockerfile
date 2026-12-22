@@ -120,3 +120,5 @@ RUN set -eux; \
     printf '%s  %s\n' "$checksum" "$archive" | sha256sum --check; \
     tar -C /usr/local/bin --strip-components=1 -xz -f "$archive" --wildcards "*/hyperfine"; \
     rm "$archive"
+
+COPY --chmod=0644 config/help/gdb.md /usr/local/share/workspace/help/

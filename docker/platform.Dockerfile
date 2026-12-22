@@ -241,3 +241,5 @@ RUN set -eux; \
     install -m 0755 "yq_linux_${TARGETARCH}" /usr/local/bin/yq; \
     rm "yq_linux_${TARGETARCH}" yq-checksums-bsd; \
     yq --version
+
+COPY --chmod=0644 config/help/jvm.md /usr/local/share/workspace/help/

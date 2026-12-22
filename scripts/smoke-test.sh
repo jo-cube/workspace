@@ -311,6 +311,13 @@ test_access() {
   docker rm -f "$localhost" "$open" >/dev/null
 }
 
+mcp_initialize() {
+  docker exec "$1" curl --noproxy '*' -fsS --max-time 10 -H "Authorization: Bearer $2" \
+    -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' \
+    -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"smoke","version":"1"}}}' \
+    http://127.0.0.1:8080/mcp | docker exec -i "$1" jq -er "$3"
+}
+
 # Call a tool as an MCP client would, and print the reply. The last arguments are for jq and give those of the tool.
 mcp_call() {
   docker exec "$1" sh -euc '
@@ -331,6 +338,38 @@ mcp_call() {
 
 mcp_run() {
   mcp_call "$1" "$2" run --arg command "$3" --argjson wait_seconds 50
+}
+
+# Check which built-in guides a client can discover in this image.
+check_image_guides() {
+  local found
+  found="$(mcp_initialize "$1" "$2" '.result.instructions | [scan("[a-z][a-z0-9-]*[.]md")] | join(" ")')"
+  if [ "$found" = "$3" ]; then
+    pass "MCP lists only the guides for the installed tools"
+  else
+    fail "expected MCP guides '$3', got '$found'"
+  fi
+}
+
+# Read the installed guide and execute its Bash blocks as the agent.
+check_mcp_guide() {
+  local cid="$1" token="$2" name="$3" guide script out
+  local text='if .result.structuredContent.job.exit_code == 0 then .result.structuredContent.chunks[0].text
+    else .result.content[0].text | @json end'
+  guide="$(mcp_call "$cid" "$token" run --structured "$text" --arg command "/usr/bin/cat /usr/local/share/workspace/help/$name")"
+  if [ "$guide" != "$(cat "$ROOT_DIR/config/help/$name")" ]; then
+    fail "MCP reads the installed $name" "$guide"
+    return
+  fi
+  script="$(awk '/^```bash$/ {inside=1; next} /^```$/ {inside=0} inside' <<< "$guide")"
+  out="$(mcp_call "$cid" "$token" run --structured "$text" --arg command "set -e
+$script")"
+  if [[ "$name" = jvm.md && "$out" = true ]] ||
+    { [ "$name" = gdb.md ] && grep -Fxq "\$1 = 1" <<< "$out"; }; then
+    pass "MCP runs $name"
+  else
+    fail "MCP runs $name" "$out"
+  fi
 }
 
 # Start a web server as the agent that answers every request with a script and with headers that could harm the owner.
@@ -367,6 +406,7 @@ test_mcp() {
   for out in shared fast link; do docker cp "$SMOKE_DIR/$out" "$cid:/$out"; done
   docker start "$cid" >/dev/null
   wait_for_url "$cid" http://127.0.0.1:8080/code/healthz || true
+  check_image_guides "$cid" "$token" ""
   docker exec --user dev "$cid" sh -euc '
     mkdir /workspace/project
     echo owner-data | tee /workspace/project/data /home/dev/login >/dev/null
@@ -781,10 +821,7 @@ test_enterprise_proxy() {
         -e MCP_MAX_WAIT_SECONDS=2 -e HTTP_PROXY=http://container.invalid:8080 -e HTTPS_PROXY -e NO_PROXY \
         -e http_proxy -e https_proxy= -e no_proxy=localhost,127.0.0.1 "$SMOKE_ENTERPRISE_IMAGE")"
   wait_for_url "$cid" http://127.0.0.1:8080/health || true
-  out="$(docker exec "$cid" curl --noproxy '*' -fsS --max-time 10 -H "Authorization: Bearer $token" \
-    -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' \
-    -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"smoke","version":"1"}}}' \
-    http://127.0.0.1:8080/mcp | docker exec -i "$cid" jq -r .result.serverInfo.version)"
+  out="$(mcp_initialize "$cid" "$token" .result.serverInfo.version)"
   if [ "$out" = "$(docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.version"}}' "$base")" ]; then
     pass "MCP in the overlay reports the base image version"
   else
@@ -1032,6 +1069,7 @@ test_mcp_toolchains() {
   header "Testing: MCP toolchains"
   cid="$(docker run -d --label "$SMOKE_LABEL" -e "MCP_TOKEN=$token" -e PASSWORD=mcp-password-0123456789 "$img")"
   wait_for_url "$cid" http://127.0.0.1:8080/health || true
+  check_image_guides "$cid" "$token" jvm.md
   out="$(mcp_run "$cid" "$token" '
     set -e
     mkdir go npm
@@ -1120,10 +1158,16 @@ EOF
 }
 
 test_full() {
-  local img
+  local img cid token=smoke-mcp-token-0123456789abcdef
   img="$(image_for full)"
   header "Testing: full"
   check_image_labels "$img"
+  cid="$(docker run -d --label "$SMOKE_LABEL" --network none -e "MCP_TOKEN=$token" -e PASSWORD=mcp-password-0123456789 "$img")"
+  wait_for_url "$cid" http://127.0.0.1:8080/health || true
+  check_image_guides "$cid" "$token" "gdb.md jvm.md"
+  check_mcp_guide "$cid" "$token" jvm.md
+  check_mcp_guide "$cid" "$token" gdb.md
+  docker rm -f "$cid" >/dev/null
   run_check "$img" "dev can fetch a verified Go module with the default caches" '
     set -eux
     cd "$(mktemp -d)"

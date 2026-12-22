@@ -17,6 +17,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/google/jsonschema-go/jsonschema"
@@ -92,8 +93,9 @@ func newServer(js *jobs, files *transfers, structured bool) *mcp.Server {
 	if err != nil || maxWait < 1 || maxWait > defaultWait {
 		maxWait = defaultWait
 	}
+	guides := guideHint()
 	server := mcp.NewServer(&mcp.Implementation{Name: "workspace", Version: imageVersion}, &mcp.ServerOptions{
-		Instructions: instructions(maxWait),
+		Instructions: instructions(maxWait) + guides,
 		Capabilities: &mcp.ServerCapabilities{Tools: &mcp.ToolCapabilities{}},
 	})
 	yes, no := true, false
@@ -116,7 +118,7 @@ func newServer(js *jobs, files *transfers, structured bool) *mcp.Server {
 		OutputSchema: runSchema,
 		Description: workHere + "Each call starts a fresh login shell. Use it to read files too. " +
 			"Returns a job ID, combined stdout and stderr, and exit code when known. " +
-			"Use wait_seconds=0 for long jobs. Background processes keep the job alive. Use output to wait or read a skipped middle, stop to end the job. " + recoverJob,
+			"Use wait_seconds=0 for long jobs. Background processes keep the job alive. Use output to wait or read missing bytes, stop to end the job. " + recoverJob + guides,
 		Annotations: &mcp.ToolAnnotations{Title: "Run a command", DestructiveHint: &yes, OpenWorldHint: &yes},
 	}, func(ctx context.Context, req *mcp.CallToolRequest, in runInput) (*mcp.CallToolResult, any, error) {
 		cwd := resolve(in.Cwd)
@@ -241,6 +243,45 @@ func newServer(js *jobs, files *transfers, structured bool) *mcp.Server {
 		return reply(uploadReply(baseAddress(req.Extra.Header), key, path)), nil, nil
 	})
 	return server
+}
+
+const helpDir = "/usr/local/share/workspace/help"
+
+var guideName = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}\.md$`)
+
+func rootOwned(info os.FileInfo) bool {
+	return info.Sys().(*syscall.Stat_t).Uid == 0 && info.Mode()&0o022 == 0
+}
+
+// Only names go into discovery. Don't follow links, open guides or take
+// instructions from a directory the agent can change.
+func guideHint() string {
+	dir, err := os.Lstat(helpDir)
+	if err != nil || !dir.IsDir() || !rootOwned(dir) {
+		return ""
+	}
+	entries, err := os.ReadDir(helpDir)
+	if err != nil {
+		return ""
+	}
+	var names []string
+	for _, entry := range entries {
+		if !guideName.MatchString(entry.Name()) {
+			continue
+		}
+		file, err := entry.Info()
+		if err == nil && file.Mode().IsRegular() && rootOwned(file) && file.Mode()&0o004 != 0 && file.Size() <= 1500 {
+			names = append(names, entry.Name())
+		}
+	}
+	if len(names) == 0 {
+		return ""
+	}
+	list := strings.Join(names, ", ")
+	if len(list) > 128 {
+		return "\nUse run to list " + helpDir + "/ and read a guide with /usr/bin/cat."
+	}
+	return "\nTo read a guide, use run with /usr/bin/cat " + helpDir + "/FILE. Choose from " + list + "."
 }
 
 // The server's PATH starts with writable directories in the agent's home. Only
