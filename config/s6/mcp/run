@@ -20,8 +20,9 @@ done
 unset proxy HTTP_PROXY HTTPS_PROXY NO_PROXY http_proxy https_proxy no_proxy
 
 # After a crash, end what the previous server had started. kill spares only the shell that calls it.
+# Without our environment, which can hold the logins and the token.
 result=0
-s6-setuidgid agent sh -c 'kill -KILL -1' 2>/dev/null || result=$?
+env -i PATH="$PATH" s6-setuidgid agent sh -c 'kill -KILL -1' 2>/dev/null || result=$?
 [ "$result" -le 128 ] || exit 1
 
 # What the agent installs goes to its home, and its programs come first on the PATH. The image points the same
