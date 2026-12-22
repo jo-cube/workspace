@@ -775,6 +775,13 @@ func TestJobPages(t *testing.T) {
 	if _, err := os.Stat(agentFolder); err != nil {
 		t.Skip(err)
 	}
+	// A login shell can print a warning if the caller's profile is outside the jail.
+	dir, err := os.MkdirTemp(tmpDir, "logs-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(dir)
+	t.Setenv("HOME", dir)
 	js, err := newJobs("/etc/workspace/config.env", t.TempDir(), defaultLimits)
 	if err != nil {
 		t.Fatal(err)
@@ -837,11 +844,6 @@ func TestJobPages(t *testing.T) {
 	}
 
 	// Put only this test's logs in a writable directory to force eviction before run replies.
-	dir, err := os.MkdirTemp(tmpDir, "logs-")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer os.RemoveAll(dir)
 	evicted, err := newJobs("/etc/workspace/config.env", dir, defaultLimits)
 	if err != nil {
 		t.Fatal(err)
