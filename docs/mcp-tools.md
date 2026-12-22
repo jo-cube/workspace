@@ -35,6 +35,14 @@ host in `PGHOST`. Tools can read their usual files, such as `.config/kcat.conf`
 for `kcat`. Check group ownership and permissions on files you add. The agent can
 replace files in a directory it can write to, even read-only files.
 
+For downloads, the agent inherits `HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY`
+and their lowercase forms from the container environment. Each passes
+through independently, even when empty. A value containing `@` may include
+credentials, so MCP skips that variable and logs only its name.
+[Shell settings](architecture.md#shell-settings) such as the enterprise
+template's `proxy.env` can override inherited values. The agent's
+`.profile` can override them again.
+
 **A login in a readable file gives the agent that login.** This applies
 both in its home and in any folder you share. Create a separate login for the agent, read-only where possible.
 

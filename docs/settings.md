@@ -150,5 +150,6 @@ a path doesn't install or move a tool.
 
 Locale and trust defaults come from the [base image](../docker/base.Dockerfile).
 The MCP launcher passes those through from the container environment.
+See [the agent's home](mcp-tools.md#the-agents-home) for proxy handling.
 For overlay builds, see [`HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY`](../templates/enterprise/docs/configuration.md#proxy)
 and [`BASE_IMAGE`](../templates/enterprise/docs/configuration.md#pin-the-base-image).

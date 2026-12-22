@@ -8,6 +8,9 @@
 # Off: says why in the log and in /run/workspace/notice. The rest of the workspace starts as usual.
 set -eu
 
+# Even the short-lived checks as agent must not inherit proxy credentials.
+unset HTTP_PROXY HTTPS_PROXY NO_PROXY http_proxy https_proxy no_proxy
+
 config_file="$1"
 folder=/workspace/agent
 server=/usr/local/libexec/workspace-mcp

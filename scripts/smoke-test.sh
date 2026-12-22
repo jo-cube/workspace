@@ -32,6 +32,7 @@ fail() {
 show_output() {
   local -x LC_ALL=C
   sed -E -e 's/(([Pp]assword|PASSWORD|[Tt]oken|TOKEN)["'\'']?[=:] *).*/\1[hidden]/' \
+    -e 's|://[^[:space:]]*@|://[hidden]@|g' \
     -e 's/^/      /' | tail -n 20 | cut -c 1-300
 }
 
@@ -361,12 +362,14 @@ test_mcp() {
     chmod -R a+rwX /workspace/project
     chmod a+rx /home/dev && chmod a+r /home/dev/login'
 
-  out="$(mcp_run "$cid" "$token" 'id -un; pwd; echo text > file && cat file; env')"
+  out="$(mcp_run "$cid" "$token" '
+    id -un; pwd; echo text > file && cat file
+    if printenv CONTAINER_VARIABLE >/dev/null; then echo CONTAINER_VARIABLE; fi')"
   if grep -qx agent <<< "$out" && grep -qx /workspace/agent <<< "$out" && grep -qx text <<< "$out" &&
     ! grep -q CONTAINER_VARIABLE <<< "$out"; then
-    pass "MCP runs commands as agent in its folder, without the container's variables"
+    pass "MCP runs commands as agent in its folder, without unrelated container variables"
   else
-    fail "MCP runs commands as agent in its folder, without the container's variables" "$out"
+    fail "MCP runs commands as agent in its folder, without unrelated container variables" "$out"
   fi
 
   out="$(mcp_run "$cid" "$token" 'cat /shared/data; echo text > /fast/file && cat /fast/file; echo new >> /shared/data')
@@ -739,14 +742,33 @@ test_shells() {
 }
 
 test_enterprise_proxy() {
-  local base="$1" cid out token=smoke-mcp-token-0123456789abcdef
+  local base="$1" cid out log token=smoke-mcp-token-0123456789abcdef
   header "Testing: enterprise shell proxy configuration"
   SMOKE_ENTERPRISE_IMAGE="$IMAGE_REGISTRY/enterprise:${SMOKE_DIR##*/}"
   # The smoke base lives in the daemon's image store, not a remote Buildx builder.
   BUILDX_BUILDER='' docker build --build-arg BASE_IMAGE="$base" \
     --tag "$SMOKE_ENTERPRISE_IMAGE" "$ROOT_DIR/templates/enterprise"
-  cid="$(docker run -d --label "$SMOKE_LABEL" -e "MCP_TOKEN=$token" -e PASSWORD=mcp-password-0123456789 "$SMOKE_ENTERPRISE_IMAGE")"
+  # Pass the synthetic credentials by name. Keep their values out of commands and failure output.
+  cid="$(unset NO_PROXY
+    HTTPS_PROXY=http://user:smoke-private@proxy.invalid http_proxy=http://user:smoke-private@proxy.invalid \
+      docker run -d --label "$SMOKE_LABEL" -e "MCP_TOKEN=$token" -e PASSWORD=mcp-password-0123456789 \
+        -e HTTP_PROXY=http://container.invalid:8080 -e HTTPS_PROXY -e NO_PROXY \
+        -e http_proxy -e https_proxy= -e no_proxy=localhost,127.0.0.1 "$SMOKE_ENTERPRISE_IMAGE")"
   wait_for_url "$cid" http://127.0.0.1:8080/health || true
+  out="$(mcp_run "$cid" "$token" '
+    test "$HTTP_PROXY" = http://container.invalid:8080 && test "$no_proxy" = localhost,127.0.0.1 &&
+      test "${https_proxy-unset}" = "" && test -z "${NO_PROXY+x}${HTTPS_PROXY+x}${http_proxy+x}" &&
+      ! grep -aqs "smoke-pr[i]vate" /proc/[0-9]*/cmdline /proc/[0-9]*/environ /run/workspace/app.env /run/s6/basedir/env/* &&
+      echo filtered')"
+  log="$(docker logs "$cid" 2>&1)"
+  if grep -qx filtered <<< "$out" && [[ "$log$out" != *smoke-private* ]] &&
+    grep -qxF 'workspace: MCP skips HTTPS_PROXY because it may contain credentials' <<< "$log" &&
+    grep -qxF 'workspace: MCP skips http_proxy because it may contain credentials' <<< "$log" &&
+    docker exec "$cid" test ! -s /run/workspace/notice; then
+    pass "MCP keeps plain and empty proxies, skips credentials and logs only their names"
+  else
+    fail "MCP proxy filtering or logging"
+  fi
   if docker exec -t "$cid" sh -c "$(cat <<'EOF'
 set -eu
 echo 'export OVERLAY_READS=$((${OVERLAY_READS:-0} + 1))' > /etc/profile.d/50-smoke.sh
@@ -792,9 +814,11 @@ EOF
   fi
   out="$(mcp_run "$cid" "$token" '
     test "$OVERLAY_READS" = 1 && test "$PROXY_READS" = 1 &&
-      test "$HTTP_PROXY" = http://proxy.invalid:8080 && echo loaded')"
-  if grep -qx loaded <<< "$out"; then
-    pass "an MCP job reads the overlay and enterprise proxy once"
+      test "$HTTP_PROXY" = http://proxy.invalid:8080 &&
+      echo "export HTTP_PROXY=http://agent.invalid" > "$HOME/.profile" && echo loaded')"
+  if grep -qx loaded <<< "$out" &&
+    grep -qx overridden <<< "$(mcp_run "$cid" "$token" 'test "$HTTP_PROXY" = http://agent.invalid && echo overridden')"; then
+    pass "the overlay loads once in MCP and the agent profile overrides the enterprise proxy"
   else
     fail "MCP shell settings"
   fi
