@@ -178,10 +178,10 @@ closed, and a device code is the alternative.
    LISTEN 0 511 127.0.0.1:3001 0.0.0.0:* users:(("node",pid=1234,fd=20))
    ```
 
-   - Every `LISTEN` line has to name your tool. A line without a name can be
-     the agent's, and then the login should be cancelled. For a general name
-     such as `node`, `ps -fp 1234` shows the whole command. If there is no line,
-     the tool has stopped waiting.
+   - Every `LISTEN` line has to name your tool. If one has no name, cancel the
+     login, because that listener can be the agent's. For a general name such as
+     `node`, `ps -fp 1234` shows the whole command. If there is no line, the tool
+     has stopped waiting.
    - One line has to show `127.0.0.1:3001`, `0.0.0.0:3001`, `*:3001`, or
      `[::ffff:127.0.0.1]:3001`, which Java uses. The editor can't reach a tool
      that listens only on `[::1]:3001` or `[::]:3001`. Use a device code then.

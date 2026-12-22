@@ -47,9 +47,9 @@ network access of the container, which you may want to restrict.
 
 ## Startup requirements
 
-Docker's default user and capabilities are sufficient. Platforms that restrict
-containers further, such as Kubernetes and OpenShift, may need some of these
-settings.
+Docker's default user and capabilities are sufficient. On platforms that restrict
+containers further, such as Kubernetes and OpenShift, the following requirements
+are worth checking.
 
 | Requirement | Settings that break it | What happens |
 | --- | --- | --- |

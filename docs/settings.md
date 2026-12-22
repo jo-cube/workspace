@@ -21,8 +21,8 @@ context. `just start` alone may leave a container running that hasn't changed
 otherwise, and then an edited file has no effect until the restart.
 
 **`config.env` is a script that root runs.** Startup sources it, so whoever can
-write to it controls the container, and only trusted people should. It holds
-one shell assignment per line. Single quotes protect a literal value, such as a
+write to it controls the container. Only trusted people should be able to. It
+holds one shell assignment per line. Single quotes protect a literal value, such as a
 hash that contains `$`, as long as the value has no single quote itself. The
 path of a file mounted elsewhere has to be absolute.
 
