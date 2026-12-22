@@ -12,7 +12,8 @@ RUN test -r /etc/workspace-profile || { \
 
 # Enterprise CA certificates
 COPY config/ca-certificates/ /usr/local/share/ca-certificates/enterprise/
-RUN update-ca-certificates
+RUN chmod -R u=rwX,go=rX /usr/local/share/ca-certificates/enterprise \
+    && update-ca-certificates
 
 # Compose mounts config/ over /etc/enterprise at runtime.
 COPY config/proxy.env /etc/enterprise/proxy.env
@@ -29,6 +30,7 @@ COPY config/git/gitconfig /etc/gitconfig
 
 # Enterprise package registry configuration (npm, pip, maven, etc.)
 COPY config/registry/ /etc/enterprise/registry/
+RUN chmod -R u=rwX,go=rX /etc/gitconfig /etc/enterprise/registry
 
 # Tools, startup steps, services, routes, and health checks; see rootfs/README.md.
 # Set modes in staging. cp creates readable directories but leaves existing directory modes alone.

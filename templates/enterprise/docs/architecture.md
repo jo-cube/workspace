@@ -14,9 +14,10 @@ a rebuild before it reaches users.
 | [Tools and services](../rootfs/README.md) | `rootfs/` copied to `/` | Rebuild after changes |
 | [App settings and secrets](configuration.md#workspace-authentication) | Excluded from build | `runtime-config/` and `secrets/` mounted read-only at `/etc/workspace` and `/secrets` |
 
-The whole `config/` tree is mounted read-only at `/etc/enterprise`.
-Keep credentials out of it. A read-only mount prevents writes, but
-anyone with read access can still copy the contents.
+Everyone in the image can read the installed files from `config/`, even
+when the checkout is private. Keep credentials out of it. Local Compose
+mounts the whole tree read-only at `/etc/enterprise`. The mounted files
+keep their host permissions.
 
 Use `/etc` for managed defaults. An existing home volume keeps the user's
 files and hides changes made under `/home/dev` in a later image.

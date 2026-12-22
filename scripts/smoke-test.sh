@@ -836,11 +836,14 @@ test_overlay_hooks() {
   mkdir "$context"
   (cd "$ROOT_DIR/templates/enterprise" && cp -R Dockerfile .dockerignore config rootfs "$context/")
   cp -R "$ROOT_DIR/tests/fixtures/overlay/etc" "$context/rootfs/"
+  # Generate a public test certificate and discard its key.
+  docker run --rm --label "$SMOKE_LABEL" --entrypoint openssl "$base" req -x509 -newkey ed25519 \
+    -noenc -keyout /dev/null -subj /CN=smoke > "$context/config/ca-certificates/smoke.crt"
   # A private checkout with no executable bits. The base already protects /etc/ssl/private.
   mkdir -p "$context/rootfs/etc/ssl/private"
   touch "$context/rootfs/etc/ssl/private/marker"
-  find "$context/rootfs" -type d -exec chmod 0700 {} +
-  find "$context/rootfs" -type f -exec chmod 0600 {} +
+  find "$context/rootfs" "$context/config" -type d -exec chmod 0700 {} +
+  find "$context/rootfs" "$context/config" -type f -exec chmod 0600 {} +
   BUILDX_BUILDER='' docker build --build-arg BASE_IMAGE="$base" \
     --tag "$SMOKE_OVERLAY_IMAGE" "$context"
   # A careless snippet: both directives would win over ours if Caddy sorted them.
@@ -865,6 +868,15 @@ test_overlay_hooks() {
     pass "overlay scripts and new directories are usable and private directories stay private"
   else
     fail "overlay file or directory modes"
+  fi
+  if docker exec --user dev "$cid" sh -ec '
+    git config --system --list >/dev/null
+    test -r /etc/enterprise/proxy.env
+    test -r /etc/enterprise/registry/.npmrc.example
+    test -r /etc/ssl/certs/smoke.pem'; then
+    pass "dev can read Git, proxy, registry and CA settings from a private checkout"
+  else
+    fail "dev cannot read the installed enterprise configuration"
   fi
   log="$(docker logs "$cid" 2>&1)"
   if awk '/cont-init: info: running .*\/50-hello$/ { if (started) exit 1; runs++ }
