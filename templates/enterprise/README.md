@@ -1,55 +1,40 @@
 # Build a company workspace
 
-Copy this directory, including the hidden files, into your own repository.
-The overlay adds company defaults to a published workspace image. It can
-install certificates, proxy and Git settings, registry configuration and
-your own tools. Users open the editor and terminal in a browser on one port.
+This template builds a workspace image for your organization on top of a published one. The result includes your certificates, proxy and Git settings, the configuration for your package registries, and any tools of your own. People use it like the original, through a browser and one HTTP port.
+
+To start, copy this directory into a repository of your own, including the hidden files.
 
 ## Try it locally
 
-Use Docker with Buildx, Compose v2 with `up --wait`, and
-[just](https://just.systems/man/en/settings.html) 1.54 or newer.
-Run these commands in the template directory on a trusted laptop.
-The launcher makes `./workspace` world-writable and publishes the service
-on loopback without a login by default. Other containers may have access.
+You need Docker with Buildx and a Compose v2 that supports `up --wait`, and [just](https://just.systems/man/en/settings.html) 1.54 or newer. The launcher is meant for a laptop that only you use. It makes `./workspace` writable for everyone, publishes the port on the loopback interface, and sets no login by default, so other containers on the machine may have access.
 
 ```bash
 just start
 just health
 ```
 
-Expect `workspace healthy`. Open <http://localhost:8080>, choose
-**Code Server** and save a file under `/workspace`. It appears in
-`./workspace`. The default base includes the `platform` tools.
+The first start builds the image. When `just health` prints `workspace healthy`, the dashboard is at <http://localhost:8080>. Files under `/workspace` in the container are those in `./workspace` on the host. The default base is `platform` with its languages and tools.
 
 ## Customize and ship
 
-1. [Pin the base](docs/configuration.md#pin-the-base-image) and set the
-   destination image repository. The default destination is a placeholder.
-2. [Configure certificates, proxies, Git and registries](docs/configuration.md#ca-certificates).
-   Add tools and services in [`rootfs/`](rootfs/README.md).
-3. [Supply credentials at runtime](docs/configuration.md#workspace-authentication).
-   Keep tokens, keys and private endpoints out of shared examples.
-4. Run `just up` to rebuild and start. Review [what goes into the image](docs/architecture.md)
-   and [platform requirements](docs/configuration.md#platform-requirements)
-   before deploying.
+1. [Pin the base image](docs/configuration.md#pin-the-base-image) and set the repository for the result. The default is a placeholder.
+2. Configure [certificates](docs/configuration.md#ca-certificates), the [proxy](docs/configuration.md#proxy), [Git](docs/configuration.md#git) and [package registries](docs/configuration.md#package-registries). Tools and services of your own go into [`rootfs/`](rootfs/README.md).
+3. Decide how [credentials](docs/configuration.md#workspace-authentication) reach the container at run time. Tokens, keys and private endpoints don't belong in examples that you share.
+4. Rebuild and start the result with `just up`. Before a deployment, compare [what goes into the image](docs/architecture.md) and the [platform requirements](docs/configuration.md#platform-requirements).
 
 ## Commands
 
-Run `just` for the full list. Use Bake through `just` to build.
-Compose only launches the result.
+`just` without arguments lists all commands. Builds go through Bake, which `just` calls with the right settings. Compose only starts the result.
 
 | Goal | Command |
 | --- | --- |
-| Start a local image, building it only if missing | `just start` |
-| Download a published company image, then start it | `just pull` then `just start` |
+| Start the local image, and build it only if it is missing | `just start` |
+| Download a published company image and start it | `just pull`, then `just start` |
 | Build only, or rebuild and start | `just build` or `just up` |
 | Build and push to the configured registry | `just push` |
-| Open zsh or run a command as `dev` | `just shell` or `just exec pwd` |
-| Check state, follow logs or diagnose problems | `just status`, `just logs` or `just doctor` |
-| Stop and keep volumes | `just down` |
-| Delete Compose volumes after confirmation | `just reset` |
+| Open zsh, or run a command as `dev` | `just shell` or `just exec pwd` |
+| See the state, the log or a diagnosis | `just status`, `just logs` or `just doctor` |
+| Stop and keep the volumes | `just down` |
+| Delete the Compose volumes, after a question | `just reset` |
 
-Both start commands wait up to 120 seconds for health. `just exec`
-passes through input and exit status. Reset keeps host project files but
-**also deletes any separate agent volume**.
+`just start` and `just up` wait up to 120 seconds for the container to become healthy. `just exec` passes input and the exit status through. `just reset` keeps the project files on the host but **also deletes a separate agent volume** if there is one.

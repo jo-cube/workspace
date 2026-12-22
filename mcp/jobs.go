@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
@@ -48,12 +49,13 @@ type job struct {
 	exited  chan struct{} // the command itself has ended
 	done    chan struct{} // so has everything it started, and its output is complete
 
-	mu      sync.Mutex
-	size    int64
-	cursor  int64
-	result  string
-	stopped string // why we stopped it
-	ended   time.Time
+	mu         sync.Mutex
+	size       int64
+	cursor     int64
+	result     *unix.WaitStatus // nil until reported, or if the supervisor died
+	stopped    stopCause
+	incomplete bool // some output could not be recorded
+	ended      time.Time
 }
 
 func newJobs(configFile, dir string, limits limits) (*jobs, error) {
@@ -129,14 +131,17 @@ func (js *jobs) start(command, cwd, input string, limit time.Duration) (*job, er
 		js.copyOutput(j, output, outRead)
 	}()
 	go func() {
-		report, _ := io.ReadAll(reportRead)
+		var status unix.WaitStatus
+		err := binary.Read(reportRead, binary.NativeEndian, &status)
 		reportRead.Close()
 		j.mu.Lock()
-		j.result = string(report)
+		if err == nil {
+			j.result = &status
+		}
 		j.mu.Unlock()
 		close(j.exited)
 	}()
-	timer := time.AfterFunc(limit, func() { js.stop(j, fmt.Sprintf("time limit of %s", limit)) })
+	timer := time.AfterFunc(limit, func() { js.stop(j, stopCause{"time_limit", fmt.Sprintf("time limit of %s", limit)}) })
 	go func() {
 		_ = cmd.Wait()
 		timer.Stop()
@@ -148,11 +153,8 @@ func (js *jobs) start(command, cwd, input string, limit time.Duration) (*job, er
 		<-j.exited
 		j.mu.Lock()
 		j.ended = time.Now()
-		if j.result == "" {
-			j.result = "ended without an exit code"
-		}
-		j.mu.Unlock()
 		close(j.done)
+		j.mu.Unlock()
 		js.forgetOld()
 	}()
 	return j, nil
@@ -182,15 +184,20 @@ func (js *jobs) copyOutput(j *job, output *os.File, from io.Reader) {
 		j.mu.Lock()
 		keep := min(int64(n), js.limits.log-j.size)
 		if keep > 0 {
-			if _, writeErr := output.Write(buffer[:keep]); writeErr == nil {
-				j.size += keep
+			written, writeErr := output.Write(buffer[:keep])
+			j.size += int64(written)
+			if writeErr != nil {
+				j.incomplete = true
 			}
+		}
+		if keep < int64(n) || (err != nil && err != io.EOF) {
+			j.incomplete = true
 		}
 		tooMuch := keep < int64(n) && !full
 		full = full || tooMuch
 		j.mu.Unlock()
 		if tooMuch {
-			go js.stop(j, fmt.Sprintf("more than %d MB of output; send it to a file instead", js.limits.log>>20))
+			go js.stop(j, stopCause{"output_limit", fmt.Sprintf("more than %d MB of output; send it to a file instead", js.limits.log>>20)})
 		}
 		if err != nil {
 			return
@@ -210,13 +217,20 @@ func (js *jobs) killOrphans(supervisor int) {
 	reapOrphans(os.Getpid(), js.supervisors)
 }
 
+type stopCause struct {
+	code   string
+	detail string
+}
+
+var byRequest = stopCause{"request", "by request"}
+
 // stop ends a job and everything it started, and waits for that.
-func (js *jobs) stop(j *job, reason string) {
+func (js *jobs) stop(j *job, reason stopCause) {
 	if !j.running() {
 		return // its process id may belong to something else by now
 	}
 	j.mu.Lock()
-	if j.ended.IsZero() && j.stopped == "" {
+	if j.ended.IsZero() && j.stopped.code == "" {
 		j.stopped = reason
 	}
 	j.mu.Unlock()
@@ -297,61 +311,4 @@ func (j *job) wait(ctx context.Context, event <-chan struct{}, timeout time.Dura
 	case <-ctx.Done():
 	}
 	return false
-}
-
-// state describes the job in one line.
-func (j *job) state() string {
-	running := j.running()
-	j.mu.Lock()
-	defer j.mu.Unlock()
-	end := j.ended
-	if running {
-		end = time.Now()
-	}
-	text := j.result
-	switch {
-	case running && j.stopped != "":
-		text = "stopping: " + j.stopped
-	case j.stopped != "":
-		text = "stopped: " + j.stopped
-	case running && text != "":
-		text += ", but processes it started still run"
-	case running:
-		text = "running"
-	}
-	return fmt.Sprintf("job %s: %s (%.1f s, %d bytes of output)", j.id, text, end.Sub(j.started).Seconds(), j.size)
-}
-
-// read returns output from offset on, at most max bytes, and where the next read continues.
-func (j *job) read(offset int64, max int) (string, int64, error) {
-	file, err := os.Open(j.logPath)
-	if errors.Is(err, os.ErrNotExist) {
-		return "", 0, errors.New("the output of this job was forgotten")
-	}
-	if err != nil {
-		return "", 0, err
-	}
-	defer file.Close()
-	buffer := make([]byte, max)
-	n, err := file.ReadAt(buffer, offset)
-	if err != nil && err != io.EOF {
-		return "", 0, err
-	}
-	return string(buffer[:n]), offset + int64(n), nil
-}
-
-// position returns where the next read continues, and moves it if next is not negative.
-func (j *job) position(next int64) int64 {
-	j.mu.Lock()
-	defer j.mu.Unlock()
-	if next >= 0 {
-		j.cursor = next
-	}
-	return j.cursor
-}
-
-func (j *job) length() int64 {
-	j.mu.Lock()
-	defer j.mu.Unlock()
-	return j.size
 }

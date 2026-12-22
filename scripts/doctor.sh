@@ -21,6 +21,7 @@ WARN=0
 pass() { echo -e "${GREEN}✓${NC} $1"; ((PASS += 1)); }
 fail() { echo -e "${RED}✗${NC} $1"; ((FAIL += 1)); }
 warn() { echo -e "${YELLOW}!${NC} $1"; ((WARN += 1)); }
+info() { echo "i $1"; }
 
 check_cmd() {
   if command -v "$1" &>/dev/null; then
@@ -37,6 +38,48 @@ check_service() {
   else
     fail "$name not responding"
   fi
+}
+
+# Make a system call and print its result or error. Every image has perl, most have no debugger.
+kernel() {
+  perl -e '($call, @args) = map { $_ + 0 } @ARGV; $r = syscall($call, @args); print $r < 0 ? "$!" : $r' "$@" 2>/dev/null || true
+}
+
+verdict() {
+  case "$1" in 0) echo works ;; '') echo "unknown, could not try" ;; *) echo "$1" ;; esac
+}
+
+# The platform decides these. They inform and never count as a failure.
+platform_limits() {
+  local docs=https://github.com/jo-cube/workspace/blob/main/docs
+  local ptrace='' start='' attach='' scope capability=unknown landlock
+  case "$(uname -m)" in x86_64) ptrace=101 ;; aarch64) ptrace=117 ;; esac
+  if [ -n "$ptrace" ]; then
+    start="$(kernel "$ptrace" 0 0 0 0)"             # PTRACE_TRACEME: a program that its debugger starts
+    attach="$(kernel "$ptrace" $((0x4206)) $$ 0 0)" # PTRACE_SEIZE: this script, which was already running
+  fi
+  info "Debuggers such as strace and gdb, tried with the system call they use:"
+  echo "    start a program: $(verdict "$start")"
+  echo "    attach to a program you already run: $(verdict "$attach")"
+  if [ "$start $attach" != "0 0" ]; then
+    scope="$(cat /proc/sys/kernel/yama/ptrace_scope 2>/dev/null)" || scope=unknown
+    if [[ "$(cat /proc/self/status 2>/dev/null)" =~ CapBnd:[[:space:]]*([0-9a-f]+) ]]; then
+      if ((16#${BASH_REMATCH[1]} >> 19 & 1)); then capability="open to sudo"; else capability="missing, even for sudo"; fi
+    fi
+    echo "    only read: ptrace_scope $scope, capability SYS_PTRACE $capability"
+    echo "    what to do: $docs/tools.md#if-a-debugger-is-refused"
+  fi
+
+  landlock="$(kernel 444 0 0 1)" # landlock_create_ruleset, which only returns the version
+  case "$landlock" in
+    '') info "Landlock: unknown, could not ask the kernel" ;;
+    *[!0-9]*) info "Landlock: $landlock. MCP needs it and stays off" ;;
+    1 | 2)
+      info "Landlock version $landlock: some programs of an agent over MCP fail. Yours are not affected"
+      echo "    what to do: $docs/mcp.md#older-kernels"
+      ;;
+    *) info "Landlock version $landlock: the limits of older kernels on an agent over MCP don't apply" ;;
+  esac
 }
 
 echo "=== Workspace Doctor ==="
@@ -93,6 +136,10 @@ echo "--- Filesystem ---"
 test -w /workspace && pass "/workspace writable by dev" || fail "/workspace not writable by dev"
 test -w /home/dev && pass "/home/dev writable by dev" || fail "/home/dev not writable by dev"
 test -w /cache && pass "/cache writable by dev" || fail "/cache not writable by dev"
+
+echo ""
+echo "--- Platform limits (not faults of the workspace) ---"
+platform_limits
 
 echo ""
 echo "=== Results: ${PASS} passed, ${FAIL} failed, ${WARN} warnings ==="

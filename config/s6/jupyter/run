@@ -26,8 +26,19 @@ cd /workspace || exit 1
 # unlike the variable alone, an argument wins over a token in the user's own Jupyter configuration.
 exec s6-setuidgid dev \
   /opt/uv-tools/jupyterlab/bin/python -P -c '
-import os, sys
+import logging, os, sys
 from jupyterlab.labapp import main
+
+# The PyPI extension manager can split user:password@host into a "host" and "port".
+# It must not raise: logging survives a malformed call, but not an error in a filter. So it never formats the message.
+def hide_proxy_credentials(record):
+    prefix = "Extensions will be fetched using proxy, proxy host and port: "
+    if isinstance(record.msg, str) and record.msg.startswith(prefix) and "@" in record.msg:
+        record.msg, record.args = "Extensions will be fetched using proxy [hidden]", ()
+    return True
+
+logging.getLogger("LabApp").addFilter(hide_proxy_credentials)
+
 # Notebooks inherit this environment, and the token can be the workspace password.
 token = os.environ.pop("JUPYTER_TOKEN")
 # Jupyter strips one pair of quotes and would otherwise expand a leading "~".

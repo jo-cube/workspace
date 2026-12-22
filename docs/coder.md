@@ -1,38 +1,20 @@
 # Coder integration
 
-Use this example on a self-hosted [Coder](https://coder.com) server with
-a Docker provisioner. It gives the owner one browser app for the dashboard,
-editor and JupyterLab. The Coder agent runs as `dev` alongside the
-[supervised services](architecture.md#services). The example publishes
-no host port and needs no privileged container or Docker socket inside it.
+This example runs Workspace on a self-hosted [Coder](https://coder.com) server with a Docker provisioner. The owner of a workspace gets one browser application for the dashboard, the editor and JupyterLab. Coder's own agent runs as `dev` beside the [supervised services](architecture.md#services). No port is published on the host, and the container needs neither privileged mode nor access to the Docker socket.
 
-The Terraform example hasn't been run on a Coder server. Test it with
-a disposable workspace before rolling it out.
+The example hasn't been run on a Coder server yet, so try it with a disposable workspace before you offer it to others.
 
 ## Before you start
 
-- **Set a wildcard access URL** on the Coder server, for example
-  `CODER_WILDCARD_ACCESS_URL=*.coder.example.com`, with
-  [matching DNS and TLS](https://coder.com/docs/admin/networking/wildcard-access-url).
-  The browser app uses its own subdomain.
-- **Then set `CODER_DISABLE_PATH_APPS=true`.** A path-based app shares an origin with
-  the Coder API, so a script in any page it shows, such as a notebook output, can act
-  as you in all your workspaces. Coder
-  [recommends this too](https://coder.com/docs/admin/security/security-best-practices).
-- **Check the number of networks.** The example creates one Docker network per running
-  workspace. If Docker runs out of subnets, configure
-  smaller ranges in
-  [`default-address-pools`](https://docs.docker.com/reference/cli/dockerd/) on the host.
+- **A wildcard access URL.** The browser application uses a subdomain of its own. The Coder server needs a setting such as `CODER_WILDCARD_ACCESS_URL=*.coder.example.com`, with [matching DNS and TLS](https://coder.com/docs/admin/networking/wildcard-access-url).
+- **No path-based applications.** Once the wildcard works, set `CODER_DISABLE_PATH_APPS=true`. A path-based application shares its origin with the Coder API, so a script in any page it shows, such as the output of a notebook, could act as you in all your workspaces. Coder [recommends this too](https://coder.com/docs/admin/security/security-best-practices).
+- **Enough Docker networks.** The example creates one network for each running workspace. If Docker runs out of subnets, smaller ranges in [`default-address-pools`](https://docs.docker.com/reference/cli/dockerd/) on the host help.
 
 ## Coder template example
 
-Minimal Terraform template for a Docker-based Coder workspace. It needs an image of
-`2.0.0` or later. In older images, `PASSWORD` does not protect JupyterLab.
+This is a minimal Terraform template. It needs an image of version `2.0.0` or later, because `PASSWORD` doesn't protect JupyterLab in older ones. The provisioner needs access to Docker and to `ghcr.io`.
 
-The provider looks up `full-2` when Terraform refreshes the registry data.
-A change to the digest triggers a new pull. The provisioner needs access
-to Docker and `ghcr.io`. Keep Terraform state private. It contains the
-password and agent token.
+Terraform looks up the digest of `full-2` whenever it refreshes, and pulls the image again if the digest has changed. The Terraform state contains the password and the token of the Coder agent, so it has to stay private.
 
 ```hcl
 terraform {
@@ -176,39 +158,26 @@ resource "coder_app" "workspace" {
 }
 ```
 
-`full` includes JupyterLab. For a smaller workspace without it, use
-`platform-2` or `code-2`.
+Without JupyterLab, `platform-2` or `code-2` in place of `full-2` gives a smaller workspace.
 
 ## Access
 
 ### Browser
 
-Open **Workspace** on the workspace page in Coder. It shows the dashboard, with
-code-server at `/code/` and JupyterLab at `/lab`. Both ask for the password, which is
-on the same page under `password`. Everyone who may view the workspace in Coder can
-read it there.
+**Workspace** on the workspace page in Coder opens the dashboard, with code-server at `/code/` and JupyterLab at `/lab`. Both ask for the password, which the same page shows under `password`. Everyone who may view the workspace in Coder can read it there.
 
-Keep the password even with Coder login. Coder doesn't protect direct
-connections from inside the Docker network. Without a login this example
-would leave the proxy listening only on container loopback. The [startup rule](architecture.md#startup-rule) has the details.
+Keep the password even though Coder has its own login. Coder doesn't protect connections from inside the Docker network. Without a login, Caddy would listen only on the container's loopback interface, as the [startup rule](architecture.md#startup-rule) describes.
 
 ### Optional CLI access
 
-The editor terminal works through the browser. If you also use the Coder
-CLI, set `CODER_WORKSPACE` to the workspace name in your shell.
-Use `coder ssh "$CODER_WORKSPACE"` for a terminal. To connect without
-a wildcard URL, forward the port instead.
+The Coder CLI offers a terminal with `coder ssh <workspace>`. It can also forward the port, which works without a wildcard URL:
 
 ```bash
 coder port-forward "$CODER_WORKSPACE" --tcp 8080:8080
 ```
 
-Leave the command running and open <http://localhost:8080>.
+Here, `CODER_WORKSPACE` holds the name of the workspace. While the command runs, the dashboard is at <http://localhost:8080>.
 
 ## Licensing
 
-This repository does not distribute or modify Coder. It only documents how to
-use these images from a Coder template. [Coder](https://github.com/coder/coder)
-includes AGPL-3.0 code. Some features require a paid licence. Check
-[Coder's current licensing documentation](https://coder.com/docs/admin/licensing)
-against your organization's requirements before deployment.
+This repository neither distributes nor modifies Coder. It only documents how to use these images from a Coder template. [Coder](https://github.com/coder/coder) includes code under AGPL-3.0, and some of its features need a paid licence. [Coder's licensing documentation](https://coder.com/docs/admin/licensing) describes the current terms, which should be compared with the requirements of your organization before a deployment.

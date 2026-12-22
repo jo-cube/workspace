@@ -8,9 +8,21 @@ fi
 config_file="${WORKSPACE_CONFIG_FILE:-/etc/workspace/config.env}"
 server=/usr/local/libexec/workspace-mcp
 
+# Keep unset distinct from empty. Filter in the shell: even env's arguments are visible in /proc.
+set --
+for proxy in ${HTTP_PROXY+"HTTP_PROXY=$HTTP_PROXY"} ${HTTPS_PROXY+"HTTPS_PROXY=$HTTPS_PROXY"} ${NO_PROXY+"NO_PROXY=$NO_PROXY"} \
+             ${http_proxy+"http_proxy=$http_proxy"} ${https_proxy+"https_proxy=$https_proxy"} ${no_proxy+"no_proxy=$no_proxy"}; do
+  case "$proxy" in
+    *@*) echo "workspace: MCP skips ${proxy%%=*} because it may contain credentials" >&2 ;;
+    *) set -- "$@" "$proxy" ;;
+  esac
+done
+unset proxy HTTP_PROXY HTTPS_PROXY NO_PROXY http_proxy https_proxy no_proxy
+
 # After a crash, end what the previous server had started. kill spares only the shell that calls it.
+# Without our environment, which can hold the logins and the token.
 result=0
-s6-setuidgid agent sh -c 'kill -KILL -1' 2>/dev/null || result=$?
+env -i PATH="$PATH" s6-setuidgid agent sh -c 'kill -KILL -1' 2>/dev/null || result=$?
 [ "$result" -le 128 ] || exit 1
 
 # What the agent installs goes to its home, and its programs come first on the PATH. The image points the same
@@ -31,8 +43,10 @@ exec s6-applyuidgid -u 0 -g "$(id -g caddy)" \
     UV_CACHE_DIR="$home/.cache/uv" UV_TOOL_DIR="$home/.local/share/uv/tools" UV_TOOL_BIN_DIR="$home/.local/bin" \
     NPM_CONFIG_PREFIX="$home/.local" GOPATH="$home/go" CARGO_HOME="$home/.cargo" GRADLE_USER_HOME="$home/.gradle" \
     GIT_CEILING_DIRECTORIES=/workspace \
+    MCP_MAX_WAIT_SECONDS="$(cat /run/workspace/mcp-wait)" \
     MCP_READ_PATHS="$(cat /run/workspace/mcp-read)" MCP_WRITE_PATHS="$(cat /run/workspace/mcp-write)" \
     LANG="$LANG" LC_ALL="$LC_ALL" TZ="$TZ" \
     SSL_CERT_FILE="$SSL_CERT_FILE" REQUESTS_CA_BUNDLE="$REQUESTS_CA_BUNDLE" \
     NODE_USE_SYSTEM_CA="$NODE_USE_SYSTEM_CA" UV_SYSTEM_CERTS="$UV_SYSTEM_CERTS" \
+    "$@" \
   "$server" jail server "$config_file" "$server" serve "$config_file" 3< /run/workspace/mcp

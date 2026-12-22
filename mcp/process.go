@@ -1,8 +1,8 @@
 package main
 
 import (
+	"encoding/binary"
 	"errors"
-	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -40,11 +40,8 @@ func supervise(configFile, command string) error {
 			return nil
 		case err != nil:
 			return err
-		case pid == cmd.Process.Pid && status.Signaled():
-			fmt.Fprintf(report, "ended by signal %d (%s)", status.Signal(), unix.SignalName(status.Signal()))
-			report.Close()
 		case pid == cmd.Process.Pid:
-			fmt.Fprintf(report, "exit code %d", status.ExitStatus())
+			_ = binary.Write(report, binary.NativeEndian, status)
 			report.Close()
 		}
 	}

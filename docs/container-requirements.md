@@ -1,64 +1,50 @@
 # Container requirements
 
+This page is for running Workspace on a server or a container platform. It describes what the container needs from its surroundings and what happens if something is missing.
+
 ## One HTTP port
 
-Run one container per workspace. Keep its entrypoint and route the root
-of a dedicated HTTPS host to **HTTP port 8080**. Users need only a browser.
-The editor terminal runs inside the workspace. No SSH, second service
-container or additional public port is required.
+Each workspace is one container that speaks HTTP on **port 8080**. A proxy in front of it provides HTTPS and passes the root of a dedicated host name to that port. People need nothing but a browser, because the terminal is part of the editor. SSH, a second container or another public port isn't required.
 
-1. Choose an [image](images.md). Mount persistent storage for `/workspace`,
-   `/home/dev` and `/cache`. Make `/workspace` writable by `dev`.
-2. Supply a unique [browser password](settings.md#browser-logins) from a
-   secret store. Keep the backend private. The login doesn't encrypt traffic.
-3. At the HTTPS proxy, preserve `Host` (including a nonstandard port),
-   support WebSockets and set `X-Forwarded-Proto: https`. Replace untrusted
-   client values. Caddy checks the final scheme and the applications use it
-   for secure login cookies. Preserve [route paths](architecture.md#routes).
-4. Visit `/`, choose **Code Server** and sign in. Use `/health` for proxy
-   liveness and `/code/healthz` for editor readiness. Docker's
-   [full probe](architecture.md#services) also checks optional services.
+- **Storage.** `/workspace`, `/home/dev` and `/cache` need persistent storage, and the user `dev` has to be able to write to `/workspace`.
+- **Login.** Give each workspace its own [password](settings.md#browser-logins) from a secret store. The login doesn't encrypt anything, so the connection between the proxy and the container should stay on a private network.
+- **Proxy.** It has to support WebSockets and keep the `Host` header, including a nonstandard port, as well as the [paths](architecture.md#routes). It should set `X-Forwarded-Proto: https` itself and replace any value that a client sends. Caddy uses the last value in that header, and the applications rely on it to mark their login cookies as secure.
+- **Probes.** `/health` shows that Caddy is running, and `/code/healthz` that the editor is ready. The image's own [Docker health check](architecture.md#services) also covers the optional services.
 
-For [MCP](mcp.md), pass `Authorization` through on **both** `/mcp` and
-`/mcp/file`. Don't challenge those paths with a browser login. The server
-checks a bearer token or transfer key itself. Allow at least a minute for
-tool requests and longer for [large transfers](mcp-tools.md#move-files).
-Check body size limits and restrict outbound network access if needed.
-Don't expose an unprotected fallback route on those paths when MCP is off.
+### With MCP
+
+[Agents](mcp.md) use the paths `/mcp` and `/mcp/file`. The server checks a bearer token or a transfer key there, so the proxy has to pass on `Authorization` for **both** paths and must not ask for a browser login on them. If your proxy exempts these paths from its own login, make sure that no unprotected route answers there while MCP is off.
+
+A tool call waits up to 50 seconds by default, so the proxy should allow at least a minute for it, and longer for [large transfers](mcp-tools.md#move-files). If it has a fixed limit of 30 seconds, [`MCP_MAX_WAIT_SECONDS=20`](settings.md#mcp-access) leaves room for the start of a command and the delivery of the reply. This shortens only how long `run` and `output` wait, while the job itself continues. A client that was cut off may not have received the job ID, so it should look at the list of jobs before it repeats a command.
+
+Limits on the size of a request body apply to uploads as well. The agent has the network access of the container, which you may want to restrict.
 
 ## Startup requirements
 
-Docker's default user and capabilities suffice. Check these settings on
-platforms that restrict containers, including Kubernetes and OpenShift.
+Docker's default user and capabilities are sufficient. On platforms that restrict containers further, such as Kubernetes and OpenShift, the following requirements are worth checking.
 
 | Requirement | Settings that break it | What happens |
-|-------------|------------------------|--------------|
-| Starts as root | Non-root `--user` or `runAsUser`, OpenShift's random user IDs | stops with a message |
-| Capabilities `SETUID`, `SETGID` | `--cap-drop ALL`, `capabilities.drop: [ALL]` | stops with a message |
-| Capability `CHOWN` | the same | code-server can fail on a new root-owned home volume. JupyterLab also needs its socket directory reassigned |
-| Capability `KILL` | the same | the container ignores a normal stop until the platform kills it |
-| Its own process 1 | `--init`, `shareProcessNamespace: true` | stops with a message |
-| Writable `/run` that allows programs to run | `--read-only`, `readOnlyRootFilesystem: true` | stops with a message if `/run` is read-only |
-| The image's `ENTRYPOINT` | `--entrypoint`, Kubernetes `command:` | nothing checks or protects the start, [see below](#what-the-container-cannot-detect) |
+| --- | --- | --- |
+| Start as root | A non-root `--user` or `runAsUser`, OpenShift's random user IDs | Stops with a message |
+| Capabilities `SETUID` and `SETGID` | `--cap-drop ALL`, `capabilities.drop: [ALL]` | Stops with a message |
+| Capability `CHOWN` | The same | code-server can fail on a new home volume that root owns. JupyterLab also needs it for its socket directory |
+| Capability `KILL` | The same | The container ignores a normal stop until the platform kills it |
+| Its own process 1 | `--init`, `shareProcessNamespace: true` | Stops with a message |
+| A writable `/run` that allows programs to run | `--read-only`, `readOnlyRootFilesystem: true` | Stops with a message if `/run` is read-only |
+| The image's `ENTRYPOINT` | `--entrypoint`, Kubernetes `command:` | Nothing checks or protects the start, [see below](#what-the-container-cannot-detect) |
 
-The standard startup uses root to start and check the services and to correct the owner of
-new volumes. The services run as [other users](architecture.md#users). Started as
-one ordinary user, Caddy, the editor, and the file with the credentials would
-share that user, so a normal service start refuses that setup.
+Root starts and checks the services and corrects the owner of new volumes, while the services themselves run as [other users](architecture.md#users). If everything started as one ordinary user, Caddy, the editor and the file with the credentials would share that user. A normal start therefore refuses such a setup.
 
-For MCP also check the [kernel requirements](mcp.md#what-it-cannot-reach).
+Privileged mode and privilege escalation aren't needed. They only matter for `sudo`:
 
-The standard services can run without privileged mode or privilege escalation.
-With `no-new-privileges` (`allowPrivilegeEscalation: false`) the workspace works,
-but `dev` has no `sudo`. With escalation enabled but only the four capabilities above,
-`sudo` works with fewer privileges. It cannot read files that their permissions keep from it. Make the
-[config file](settings.md#where-to-set-values) readable by root. An unreadable
-default file is ignored. An unreadable explicit path stops startup.
+- With `no-new-privileges`, or `allowPrivilegeEscalation: false`, the workspace works, but `dev` has no `sudo`.
+- With escalation allowed and only the four capabilities above, `sudo` works with fewer privileges. Root then can't read files whose permissions exclude it, so the [configuration file](settings.md#where-to-set-values) has to be readable for root. If it isn't, a file at the default path is ignored, and a path that you set stops startup.
+
+MCP has [requirements for the kernel](mcp.md#what-it-cannot-reach) as well.
 
 ## Kubernetes
 
-This pod fragment assumes a Secret named `workspace-login` with a
-`password` key. Add persistent mounts for your storage provider.
+This part of a pod specification expects a Secret named `workspace-login` with the key `password`. The persistent mounts depend on your storage and are left out.
 
 ```yaml
 spec:
@@ -83,38 +69,26 @@ spec:
           add: [SETUID, SETGID, CHOWN, KILL]
 ```
 
-- The container corrects the owner of `/home/dev` and `/cache`, but not of
-  `/workspace`. `dev` (user and group 1000) needs write access there.
-  `fsGroup` does that for most volume types.
-- The [Pod Security](https://kubernetes.io/docs/concepts/security/pod-security-standards/) level `baseline` allows these settings.
-  The `restricted` level forbids root.
-- With `runAsNonRoot: true` and no `runAsUser`, Kubernetes does not start the
-  container at all. The reason is in the pod's events, not in the log.
+- The container corrects the owner of `/home/dev` and `/cache`, but not of `/workspace`. There, `dev` (user and group 1000) needs write access, which `fsGroup` provides for most types of volumes.
+- The [Pod Security](https://kubernetes.io/docs/concepts/security/pod-security-standards/) level `baseline` allows these settings. The level `restricted` forbids root.
+- With `runAsNonRoot: true` and no `runAsUser`, Kubernetes doesn't start the container at all. The reason is then in the events of the pod, not in the log.
 
-The user and volume settings were tested with Docker equivalents. This
-example hasn't been tested on a Kubernetes or OpenShift cluster.
+The settings for users and volumes were tested with their equivalents in Docker. The example itself hasn't been tested on a Kubernetes or OpenShift cluster.
 
 ## Read-only root file system
 
-Provide writable mounts for the following directories.
+The container can run with a read-only root file system if these directories are writable mounts:
 
 | Directory | Mount |
-|-----------|-------|
-| `/run` | Temporary and executable. With Docker use `--tmpfs /run:exec` |
-| `/tmp` | temporary |
-| `/home/dev`, `/cache`, `/workspace` | the usual volumes |
+| --- | --- |
+| `/run` | Temporary, and programs must be allowed to run. With Docker, `--tmpfs /run:exec` |
+| `/tmp` | Temporary |
+| `/home/dev`, `/cache`, `/workspace` | The usual volumes |
 
-Caddy then logs an error about `/var/lib/caddy`, which is harmless.
-With a `noexec` `/run`, the container stops with
-`/run/s6/basedir/bin/init: Permission denied`.
+If `/run` is mounted with `noexec`, the container stops with `/run/s6/basedir/bin/init: Permission denied`. An error from Caddy about `/var/lib/caddy` is harmless in this setup.
 
 ## What the container cannot detect
 
-- **A replaced `ENTRYPOINT`.** Kubernetes `command:` and Docker `--entrypoint`
-  skip these checks and the [startup rule](architecture.md#startup-rule), which
-  decides when port 8080 is reachable. Use Kubernetes `args:` (Docker's
-  command) to run something beside the services. Drop privileges in your
-  command. By default it starts as root.
-- **A container with a command** skips the check that root can switch
-  users. One-off commands may work even without the services. If the browser gets no answer from such a container,
-  look for `unable to set supplementary group list` in its log.
+**A replaced `ENTRYPOINT`.** Kubernetes `command:` and Docker `--entrypoint` skip the checks above and also the [startup rule](architecture.md#startup-rule), which decides whether port 8080 can be reached. To run something beside the services, use Kubernetes `args:`, which is Docker's command. It starts as root, so it should drop privileges itself.
+
+**Missing capabilities for a container with a command.** Startup doesn't check whether root can switch users in this case, because a one-off command may do its work without the services. If the browser gets no answer from such a container, `unable to set supplementary group list` in its log points to this cause.

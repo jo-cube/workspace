@@ -1,8 +1,6 @@
 # Contributing
 
-Choose the smallest change that serves a reader or user. For a private
-addition, start with the [enterprise template](templates/enterprise/README.md).
-For a vulnerability, [report it privately](SECURITY.md).
+Small changes with one clear purpose are the easiest to review. An addition that only your organization needs usually fits better in an image of your own, for which the [enterprise template](templates/enterprise/README.md) is a starting point. Please [report vulnerabilities privately](SECURITY.md).
 
 ## Find the code
 
@@ -13,50 +11,42 @@ For a vulnerability, [report it privately](SECURITY.md).
 | Routing, dashboard or shells | [Runtime configuration](config/) |
 | Agent tools and access | [MCP server](mcp/) and [security model](docs/mcp.md) |
 | Local launcher | [justfile](justfile), [Compose](compose.yaml) and [tests](tests/) |
-| Instructions | [User guides](README.md#where-next) and [settings](docs/settings.md) |
+| Instructions | [User guides](README.md#documentation) and [settings](docs/settings.md) |
 
-Keep managed configuration in the shared [runtime overlay](docker/runtime.Dockerfile).
-Put image tools outside persistent home directories. A new flavor should
-serve a distinct group and have CI, smoke tests, releases and documentation.
-Keep company-specific tools in downstream images and the template generic.
-Use read-only runtime mounts for credentials. Keep secrets out of examples,
-builds and logs.
+A few conventions keep the images consistent:
+
+- Managed configuration belongs in the shared [runtime overlay](docker/runtime.Dockerfile), so that all three images get it.
+- Tools are installed outside the home directory. Users keep that directory in a volume, which would hide anything a later image adds there.
+- Another image flavor is worthwhile if it serves a distinct group of users. It also needs CI, smoke tests, releases and documentation of its own.
+- Tools of a particular company belong in downstream images, and the template stays generic.
+- Credentials reach a container through read-only mounts at run time. Examples, builds and logs contain none.
 
 ## Build
 
-Follow the [launcher prerequisites](docs/local-development.md). Use
-`just` or Docker Buildx Bake. Compose only starts the built images.
+Images are built with Docker Buildx Bake, either directly or through `just`. Compose only starts what has been built. The [prerequisites](docs/local-development.md) are those of the launcher.
 
 ```bash
 just build code
 just up code
 ```
 
-The first command loads the local image. The second builds and starts it.
-Use `just build platform` or `just build full` for one larger image,
-`just build-all` for all three. See the [image graph](docs/architecture.md#image-graph).
-A direct `docker buildx bake code` uses exported variables. Use `just`
-to apply [launcher settings](docs/settings.md#image-and-port) from `.env`.
+`just build` leaves the image in the local Docker engine, and `just up` builds it and then starts it. Both accept `platform` and `full` as well, and `just build-all` builds all three. The [image graph](docs/architecture.md#image-graph) shows how they depend on each other.
 
-For a local build behind a private certificate authority, put public `.crt`
-files in `build-ca-certs/`. They enter the build and the resulting image.
-They cannot fix trust on the Docker host or for earlier package downloads.
+`just` also applies the [launcher settings](docs/settings.md#image-and-port) from `.env`. A direct `docker buildx bake code` sees only exported variables.
+
+Behind a private certificate authority, public `.crt` files in `build-ca-certs/` make the build trust it. They also become part of the resulting image. They have no effect on the Docker host, which pulls the base images, or on the packages that are installed before the certificates are copied.
 
 ## Check a change
 
-Start with a test that would catch the regression. The launcher tests need
-Python 3, just and the Docker CLI with Compose and Buildx. They work with
-the daemon stopped.
+Ideally a change starts with a test that fails without it. The launcher tests need Python 3, just, and the Docker CLI with Compose and Buildx, but no running Docker daemon.
 
 ```bash
 python3 -m unittest discover -s tests -v
 ```
 
-For the server, use a disposable Linux environment with the directories
-and Go setup in [CI](.github/workflows/ci.yml). Run
-`(cd mcp && go test ./...)`. Expect `ok`.
+The tests of the MCP server run with `(cd mcp && go test ./...)`. They need Linux and a few directories in fixed places, so a disposable environment is best. The [CI workflow](.github/workflows/ci.yml) shows the setup.
 
-With Docker running, choose one smoke check. Look for zero failures.
+The smoke suite builds the images and tests them in containers:
 
 ```bash
 ./scripts/smoke-test.sh code
@@ -64,23 +54,14 @@ With Docker running, choose one smoke check. Look for zero failures.
 ./scripts/smoke-test.sh --no-build all
 ```
 
-The last form needs existing `<flavor>-smoke` images. `IMAGE_REGISTRY`
-defaults to `workspace-test`, the prefix before `/workspace`. Even with
-`--no-build` the suite builds temporary template and overlay images.
+`--no-build` tests existing images named `<registry>/workspace:<flavor>-smoke`, where the registry comes from `IMAGE_REGISTRY` and defaults to `workspace-test`. Even then, the suite builds temporary images for the enterprise template and an overlay.
 
-The suite checks the lifecycle once, using `full` when selected. It tests
-empty root-owned volumes, reused configuration, health, crash recovery and
-shutdown within Docker's default 10-second stop budget. The larger images exercise a mixed Java/Kotlin build and, in
-`full`, every notebook kernel. For lifecycle alone after a `code` smoke
-build with default settings, run
+The suite covers the container lifecycle once, on `full` if it is among the selected images. That includes empty volumes owned by root, reused configuration, health, recovery from a crash, and shutdown within Docker's default limit of 10 seconds. The larger images also run a mixed Java and Kotlin build, and `full` runs every notebook kernel. After a smoke build of `code`, the lifecycle can be tested alone:
 
 ```bash
 bash scripts/test-lifecycle.sh workspace-test/workspace:code-smoke
 ```
 
-The scripts shorten health polling in test containers. They clean up their
-labeled containers and volumes on exit, including HUP, INT and TERM.
-Retain reusable images and build cache. Keep long build output quiet on
-success and show only the relevant tail on failure.
+Test containers check their health more often than usual, to save time. The scripts remove their labeled containers and volumes when they end, also after HUP, INT or TERM, and leave the images and the build cache for the next run. New checks should be quiet when they pass and print only the relevant end of the output when they fail.
 
-[CI and releases](docs/releasing.md) cover both supported architectures.
+[Releasing](docs/releasing.md) describes how CI and releases cover both architectures.

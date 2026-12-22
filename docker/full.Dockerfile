@@ -63,12 +63,14 @@ USER root
 ARG GONB_VERSION=v0.11.5
 ARG GO_TOOLS_VERSION=v0.52.0
 ARG GOPLS_VERSION=v0.24.0
-RUN --mount=type=cache,target=/cache/go/pkg/mod,sharing=locked \
+RUN --mount=type=bind,source=docker/retry-download.sh,target=/tmp/retry-download.sh \
+    --mount=type=cache,target=/cache/go,sharing=locked \
     --mount=type=cache,target=/home/dev/.cache/go-build,sharing=locked,uid=1000,gid=1000 \
     set -eux; \
-    GOBIN=/usr/local/bin go install github.com/janpfeifer/gonb@${GONB_VERSION}; \
-    GOBIN=/usr/local/bin go install golang.org/x/tools/cmd/goimports@${GO_TOOLS_VERSION}; \
-    GOBIN=/usr/local/bin go install golang.org/x/tools/gopls@${GOPLS_VERSION}; \
+    source /tmp/retry-download.sh; \
+    GOBIN=/usr/local/bin retry_download go install github.com/janpfeifer/gonb@${GONB_VERSION}; \
+    GOBIN=/usr/local/bin retry_download go install golang.org/x/tools/cmd/goimports@${GO_TOOLS_VERSION}; \
+    GOBIN=/usr/local/bin retry_download go install golang.org/x/tools/gopls@${GOPLS_VERSION}; \
     HOME=/tmp/gonb-home gonb --install; \
     kernel_dir=/opt/uv-tools/jupyterlab/share/jupyter/kernels/gonb; \
     mkdir -p "$kernel_dir"; \
@@ -101,9 +103,11 @@ RUN set -eux; \
 
 # gitleaks
 ARG GITLEAKS_VERSION=8.30.1
-RUN --mount=type=cache,target=/cache/go/pkg/mod,sharing=locked \
+RUN --mount=type=bind,source=docker/retry-download.sh,target=/tmp/retry-download.sh \
+    --mount=type=cache,target=/cache/go,sharing=locked \
     --mount=type=cache,target=/home/dev/.cache/go-build,sharing=locked \
-    GOBIN=/usr/local/bin go install github.com/zricethezav/gitleaks/v8@v${GITLEAKS_VERSION}
+    source /tmp/retry-download.sh && \
+    GOBIN=/usr/local/bin retry_download go install github.com/zricethezav/gitleaks/v8@v${GITLEAKS_VERSION}
 
 # Hyperfine (SHA256 digests published with the v2.0.0 release assets)
 ARG HYPERFINE_VERSION=2.0.0
@@ -120,3 +124,5 @@ RUN set -eux; \
     printf '%s  %s\n' "$checksum" "$archive" | sha256sum --check; \
     tar -C /usr/local/bin --strip-components=1 -xz -f "$archive" --wildcards "*/hyperfine"; \
     rm "$archive"
+
+COPY --chmod=0644 config/help/gdb.md /usr/local/share/workspace/help/

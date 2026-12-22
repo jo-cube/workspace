@@ -53,6 +53,7 @@ class SmokeBuildSelectionTests(unittest.TestCase):
 i=0; while [ $i -lt 50 ]; do echo "noise $i"; i=$((i + 1)); done
 echo "the reason" >&2
 echo "PASSWORD=hunter2"
+echo "http://user:hunter2@proxy.invalid"
 echo "http://127.0.0.1:8888/lab?token=hunter2"
 exit 1
 """)
@@ -64,7 +65,8 @@ exit 1
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("the reason", first_check)
             self.assertLessEqual(len(first_check.splitlines()), 22)
-            self.assertNotIn("hunter2", result.stdout + result.stderr)
+            leaked = "hunter2" in result.stdout + result.stderr
+            self.assertFalse(leaked, "a credential was printed")
 
 
 if __name__ == "__main__":

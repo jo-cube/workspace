@@ -32,6 +32,8 @@ fail() {
 show_output() {
   local -x LC_ALL=C
   sed -E -e 's/(([Pp]assword|PASSWORD|[Tt]oken|TOKEN)["'\'']?[=:] *).*/\1[hidden]/' \
+    -e 's/smoke-private/[hidden]/g' \
+    -e 's|://[^[:space:]]*@|://[hidden]@|g' \
     -e 's/^/      /' | tail -n 20 | cut -c 1-300
 }
 
@@ -45,6 +47,11 @@ check_image_labels() {
   local img="$1" raw title version revision created source description
   raw="$(docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.title"}}|{{index .Config.Labels "org.opencontainers.image.version"}}|{{index .Config.Labels "org.opencontainers.image.revision"}}|{{index .Config.Labels "org.opencontainers.image.created"}}|{{index .Config.Labels "org.opencontainers.image.source"}}|{{index .Config.Labels "org.opencontainers.image.description"}}' "$img")"
   IFS='|' read -r title version revision created source description <<< "$raw"
+  if [ "$BUILD_IMAGES" = true ] &&
+    { [ "$version" != "$WORKSPACE_IMAGE_VERSION" ] || [ "$created" != "${WORKSPACE_IMAGE_CREATED:-}" ]; }; then
+    fail "image version and creation time match the smoke build" "$raw"
+    return
+  fi
   if [ "$title" = workspace ] &&
     [ "$source" = "https://github.com/jo-cube/workspace" ] &&
     [ -n "$description" ] &&
@@ -98,9 +105,10 @@ run_version() {
 }
 
 wait_for_url() {
-  local container="$1" url="$2"
+  local container="$1"
+  shift
   for _ in {1..30}; do
-    docker exec "$container" curl --noproxy '*' -fsS --max-time 2 "$url" &>/dev/null && return 0
+    docker exec "$container" curl --noproxy '*' -fsS --max-time 2 "$@" &>/dev/null && return 0
     sleep 1
   done
   return 1
@@ -180,26 +188,29 @@ EOF
 }
 
 test_code_auth() {
-  local img="$1" file_hash env_hash scenario credential expected rejected cid
+  local img="$1" file_hash env_hash scenario credential expected rejected cid override log
   header "Testing: code credential precedence"
   # Fixed, non-secret Argon2 fixtures for "file-hash" and "env-hash".
   file_hash="\$argon2id\$v=19\$m=65536,t=3,p=4\$aa3EIv12DYoR3LSkMRHc7Q\$GNNVar+4bNfOcaO1epPzHVanca+fBxisYS6VQD6Vfkg"
   env_hash="\$argon2id\$v=19\$m=65536,t=3,p=4\$hpfJRzUYAbwgFwRwNzUJfQ\$pi9cxjPVzz3I6ujlPBw88yP3h2hxeFvjH3XvzhFGJIc"
-  for scenario in file environment file-hash environment-hash token; do
+  for scenario in file environment hash-from-file hash-from-environment token; do
     printf "%s\n" "PASSWORD='file-password'" > "$SMOKE_DIR/auth.env"
     credential=PASSWORD=
     expected=file-password
     rejected=incorrect
+    override=
     case "$scenario" in
       environment) credential=PASSWORD=env-password; expected=env-password; rejected=file-password ;;
-      file-hash | environment-hash)
+      hash-from-file | hash-from-environment)
         printf "HASHED_PASSWORD='%s'\n" "$file_hash" >> "$SMOKE_DIR/auth.env"
         credential=PASSWORD=env-password; expected=file-hash; rejected=env-password
-        if [ "$scenario" = environment-hash ]; then
+        override='workspace: for code-server, HASHED_PASSWORD (config file) overrides PASSWORD (container environment)'
+        if [ "$scenario" = hash-from-environment ]; then
           credential="HASHED_PASSWORD=$env_hash"; expected=env-hash; rejected=file-hash
+          override='workspace: for code-server, HASHED_PASSWORD (container environment) overrides PASSWORD (config file)'
         fi
         ;;
-      token) : > "$SMOKE_DIR/auth.env"; credential=JUPYTER_TOKEN=only-token; expected=only-token ;;
+      token) echo MCP_TOKEN= > "$SMOKE_DIR/auth.env"; credential=JUPYTER_TOKEN=only-token; expected=only-token ;;
     esac
     cid="$(docker create --label "$SMOKE_LABEL" -e "$credential" \
       -e WORKSPACE_CONFIG_FILE=/etc/workspace-test.env "$img")"
@@ -208,7 +219,18 @@ test_code_auth() {
     if wait_for_url "$cid" http://127.0.0.1:8080/code/login && check_code_login "$cid" "$expected" "$rejected"; then
       pass "code-server accepts the intended $scenario credential and rejects the alternative"
     else
-      fail "code-server $scenario credential precedence" "$(docker logs "$cid" 2>&1)"
+      fail "code-server $scenario credential precedence"
+    fi
+    # Check raw output. Never print it on failure, even through the usual redaction.
+    log="$(docker logs "$cid" 2>&1)"
+    if grep -qE '(file|env)-(password|hash)|only-token|argon2id|workspace-test\.env' <<< "$log"; then
+      fail "startup logged a credential or config path ($scenario)"
+    elif [ "$(grep -F 'workspace: MCP is ' <<< "$log")" = 'workspace: MCP is off: MCP_TOKEN is unset or empty' ] &&
+      [ "$(grep '^workspace: .*HASHED_PASSWORD' <<< "$log")" = "$override" ] &&
+      docker exec "$cid" test ! -s /run/workspace/notice; then
+      pass "startup reports login overrides and inactive MCP without warnings ($scenario)"
+    else
+      fail "startup diagnostics for $scenario"
     fi
     if [ "$scenario" = file ]; then
       if docker exec "$cid" sh -eu -c '
@@ -236,7 +258,7 @@ test_code_auth() {
       ' sh "$expected"; then
         pass "code-server marks the login cookie Secure only behind HTTPS"
       else
-        fail "code-server Secure login cookie" "$(docker logs "$cid" 2>&1)"
+        fail "code-server Secure login cookie"
       fi
     fi
     docker rm -f "$cid" >/dev/null
@@ -291,16 +313,38 @@ test_access() {
   docker rm -f "$localhost" "$open" >/dev/null
 }
 
+# Caddy answers before the MCP server does, and a call to MCP that fails ends the whole suite. So the caller must stop if
+# this fails; the container is gone then.
+wait_for_mcp() {
+  wait_for_url "$1" http://127.0.0.1:8080/health &&
+    wait_for_url "$1" --unix-socket /run/workspace-mcp/socket http://localhost/health && return
+  fail "MCP did not answer in time after its start" "$(docker logs "$1" 2>&1)"
+  docker rm -f "$1" >/dev/null
+  return 1
+}
+
+mcp_initialize() {
+  docker exec "$1" curl --noproxy '*' -fsS --max-time 10 -H "Authorization: Bearer $2" \
+    -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' \
+    -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"smoke","version":"1"}}}' \
+    http://127.0.0.1:8080/mcp | docker exec -i "$1" jq -er "$3"
+}
+
 # Call a tool as an MCP client would, and print the reply. The last arguments are for jq and give those of the tool.
 mcp_call() {
   docker exec "$1" sh -euc '
     token="$1" tool="$2"
     shift 2
+    results="" filter=".result.content[0].text"
+    if [ "${1:-}" = --structured ]; then
+      results=structured filter="$2"
+      shift 2
+    fi
     jq -n --arg tool "$tool" "$@" "{jsonrpc: \"2.0\", id: 1, method: \"tools/call\",
         params: {name: \$tool, arguments: (\$ARGS.named | del(.tool))}}" |
       curl --noproxy "*" -sS --max-time 60 -H "Authorization: Bearer $token" -H "Content-Type: application/json" \
-        -H "Accept: application/json, text/event-stream" --data-binary @- http://127.0.0.1:8080/mcp |
-      jq -r ".result.content[0].text"
+        -H "Workspace-Results: $results" -H "Accept: application/json, text/event-stream" --data-binary @- http://127.0.0.1:8080/mcp |
+      jq -r "$filter"
   ' sh "${@:2}" 2>&1
 }
 
@@ -308,21 +352,62 @@ mcp_run() {
   mcp_call "$1" "$2" run --arg command "$3" --argjson wait_seconds 50
 }
 
-# Start a web server as the agent that answers every request with a script and with headers that could harm the owner.
+# Check which built-in guides a client can discover in this image.
+check_image_guides() {
+  local found
+  found="$(mcp_initialize "$1" "$2" '.result.instructions | [scan("[a-z][a-z0-9-]*[.]md")] | join(" ")')"
+  if [ "$found" = "$3" ]; then
+    pass "MCP lists only the guides for the installed tools"
+  else
+    fail "expected MCP guides '$3', got '$found'"
+  fi
+}
+
+# Read the installed guide and execute its Bash blocks as the agent.
+check_mcp_guide() {
+  local cid="$1" token="$2" name="$3" guide script out
+  local text='if .result.structuredContent.job.exit_code == 0 then .result.structuredContent.chunks[0].text
+    else .result.content[0].text | @json end'
+  guide="$(mcp_call "$cid" "$token" run --structured "$text" --arg command "/usr/bin/cat /usr/local/share/workspace/help/$name")"
+  if [ "$guide" != "$(cat "$ROOT_DIR/config/help/$name")" ]; then
+    fail "MCP reads the installed $name" "$guide"
+    return
+  fi
+  script="$(awk '/^```bash$/ {inside=1; next} /^```$/ {inside=0} inside' <<< "$guide")"
+  out="$(mcp_call "$cid" "$token" run --structured "$text" --arg command "set -e
+$script")"
+  if [[ "$name" = jvm.md && "$out" = true ]] ||
+    { [ "$name" = gdb.md ] && grep -Fxq "\$1 = 1" <<< "$out"; }; then
+    pass "MCP runs $name"
+  else
+    fail "MCP runs $name" "$out"
+  fi
+}
+
+# Start a web server as the agent that answers every request with a script, with headers that could harm the owner,
+# and with the cookies and the login that it received.
 serve_as_agent() {
   mcp_run "$1" "$2" "(setsid caddy respond --listen 127.0.0.1:$3 --header 'Content-Type: text/html' \
     --header 'Content-Security-Policy: sandbox allow-scripts allow-same-origin' --header 'Set-Cookie: code-server-session=x; Path=/' \
-    --header 'Clear-Site-Data: \"cookies\"' --body '<script>from-the-job</script>' >/dev/null 2>&1 &)
+    --header 'Clear-Site-Data: \"cookies\"' \
+    --body '<script>from-the-job</script> cookies <{http.request.header.Cookie}> login <{http.request.header.Authorization}>' >/dev/null 2>&1 &)
     for _ in \$(seq 50); do ! curl -s -o /dev/null http://127.0.0.1:$3 || break; sleep 0.1; done"
 }
 
-# Request a path as the owner, who is logged in to the editor. Prints the headers and the body.
+# Request a path as the owner, who is logged in to the editor and has a cookie of another site on the same domain.
+# A proxy in front adds a login. Prints the headers and the body. More arguments are for curl.
 request_as_owner() {
   docker exec "$1" sh -c '
-    [ -e /tmp/owner.cookies ] || curl --noproxy "*" -fsS -o /dev/null --max-time 10 -c /tmp/owner.cookies \
-      --data-urlencode "password=$2" --data-urlencode base=/code http://127.0.0.1:8080/code/login
-    curl --noproxy "*" -sS --max-time 10 --path-as-is -i -b /tmp/owner.cookies "http://127.0.0.1:8080$1" | tr -d "\r"
-  ' sh "$2" mcp-password-0123456789 2>&1
+    path="$1" password="$2"
+    shift 2
+    if [ ! -e /tmp/owner.cookies ]; then
+      curl --noproxy "*" -fsS -o /dev/null --max-time 10 -c /tmp/owner.cookies \
+        --data-urlencode "password=$password" --data-urlencode base=/code http://127.0.0.1:8080/code/login
+      printf "127.0.0.1\tFALSE\t/\tFALSE\t0\tcompany\tsmoke-private\n" >> /tmp/owner.cookies
+    fi
+    curl --noproxy "*" -sS --max-time 10 --path-as-is -i -b /tmp/owner.cookies \
+      -H "Authorization: Basic smoke-private" "$@" "http://127.0.0.1:8080$path" | tr -d "\r"
+  ' sh "$2" mcp-password-0123456789 "${@:3}" 2>&1
 }
 
 test_mcp() {
@@ -333,7 +418,8 @@ test_mcp() {
   printf '%s\n' "PASSWORD='mcp-password-0123456789'" "MCP_TOKEN='$token'" > "$SMOKE_DIR/config.env"
   mkdir "$SMOKE_DIR/mcp-config" && mv "$SMOKE_DIR/config.env" "$SMOKE_DIR/mcp-config/"
   chmod 0755 "$SMOKE_DIR/mcp-config" && chmod 0644 "$SMOKE_DIR/mcp-config/config.env"
-  printf '%s\n' "MCP_READ_PATHS='/shared:/home/dev:/link'" "MCP_WRITE_PATHS='/fast'" "WORKSPACE_ALLOW_PORT_SCRIPTS='TRUE'" >> "$SMOKE_DIR/mcp-config/config.env"
+  printf '%s\n' MCP_MAX_WAIT_SECONDS=51 "MCP_READ_PATHS='/shared:/home/dev:/link'" "MCP_WRITE_PATHS='/fast'" \
+    "WORKSPACE_ALLOW_PORT_SCRIPTS='TRUE'" >> "$SMOKE_DIR/mcp-config/config.env"
   docker cp "$SMOKE_DIR/mcp-config" "$cid:/etc/workspace"
   mkdir -m 0755 "$SMOKE_DIR/shared" "$SMOKE_DIR/fast"
   echo shared-data > "$SMOKE_DIR/shared/data" && chmod 0666 "$SMOKE_DIR/shared/data"
@@ -341,18 +427,22 @@ test_mcp() {
   for out in shared fast link; do docker cp "$SMOKE_DIR/$out" "$cid:/$out"; done
   docker start "$cid" >/dev/null
   wait_for_url "$cid" http://127.0.0.1:8080/code/healthz || true
+  wait_for_mcp "$cid" || return 0
+  check_image_guides "$cid" "$token" ""
   docker exec --user dev "$cid" sh -euc '
     mkdir /workspace/project
     echo owner-data | tee /workspace/project/data /home/dev/login >/dev/null
     chmod -R a+rwX /workspace/project
     chmod a+rx /home/dev && chmod a+r /home/dev/login'
 
-  out="$(mcp_run "$cid" "$token" 'id -un; pwd; echo text > file && cat file; env')"
+  out="$(mcp_run "$cid" "$token" '
+    id -un; pwd; echo text > file && cat file
+    if printenv CONTAINER_VARIABLE >/dev/null; then echo CONTAINER_VARIABLE; fi')"
   if grep -qx agent <<< "$out" && grep -qx /workspace/agent <<< "$out" && grep -qx text <<< "$out" &&
     ! grep -q CONTAINER_VARIABLE <<< "$out"; then
-    pass "MCP runs commands as agent in its folder, without the container's variables"
+    pass "MCP runs commands as agent in its folder, without unrelated container variables"
   else
-    fail "MCP runs commands as agent in its folder, without the container's variables" "$out"
+    fail "MCP runs commands as agent in its folder, without unrelated container variables" "$out"
   fi
 
   out="$(mcp_run "$cid" "$token" 'cat /shared/data; echo text > /fast/file && cat /fast/file; echo new >> /shared/data')
@@ -362,6 +452,14 @@ $(docker logs "$cid" 2>&1)"
     pass "MCP opens the folders that the owner names, except protected ones"
   else
     fail "MCP opens the folders that the owner names, except protected ones" "$out"
+  fi
+
+  if grep -q 'MCP_MAX_WAIT_SECONDS.*Using 50' <<< "$out" &&
+    docker exec "$cid" grep -q 'MCP_MAX_WAIT_SECONDS.*Using 50' /run/workspace/notice &&
+    docker exec "$cid" grep -qx 50 /run/workspace/mcp-wait; then
+    pass "MCP reports an invalid wait in the log and notice and uses 50"
+  else
+    fail "MCP reports an invalid wait in the log and notice and uses 50"
   fi
 
   set -- -X POST http://127.0.0.1:8080/mcp
@@ -418,6 +516,16 @@ $(docker exec "$cid" awk 'FNR > 1 && $4 == "0A" { sub(/.*:/, "", $2); if ($2 != 
     else
       fail "a page that the agent serves at $path runs no script and sets no cookie" "$out"
     fi
+    # Never print these replies. They can contain what the page should not have received.
+    out="$out
+$(request_as_owner "$cid" "$path" -H 'Connection: Upgrade' -H 'Upgrade: websocket')"
+    if [ "$(grep -c from-the-job <<< "$out")" != 2 ]; then
+      fail "a page that the agent serves at $path answers a request and a WebSocket"
+    elif [ "$(grep -cF ' cookies <> login <>' <<< "$out")" != 2 ]; then
+      fail "a page that the agent serves at $path received a cookie or a login"
+    else
+      pass "a page that the agent serves at $path receives no cookie and no login, also over a WebSocket"
+    fi
   done
   mcp_run "$cid" "$token" 'echo "<script>from-the-job</script>" > page.html' >/dev/null
   out="$(request_as_owner "$cid" '/code/vscode-remote-resource?path=/workspace/agent/page.html')"
@@ -431,6 +539,16 @@ $(docker exec "$cid" awk 'FNR > 1 && $4 == "0A" { sub(/.*:/, "", $2); if ($2 != 
     pass "a program of the agent on port 8888 does not appear at /lab"
   else
     fail "a program of the agent on port 8888 does not appear at /lab" "$out"
+  fi
+
+  # The guide's check before a callback is sent on. The agent has 127.0.0.1:3000, the owner's program another address.
+  scenario="$(sed -n '/^ *ss /s/3001/3000/p' "$ROOT_DIR/docs/tools.md")"
+  out="$(docker exec --user dev "$cid" sh -c "(timeout 10 nc -l 127.0.0.2 3000 >/dev/null 2>&1 &); sleep 0.5; $scenario" 2>&1)" || true
+  if grep -q '127\.0\.0\.2:3000 .*"nc"' <<< "$out" && grep '127\.0\.0\.1:3000 ' <<< "$out" | grep -qv users:; then
+    pass "the listener check for logins names the owner's program and shows the agent's without a name"
+  else
+    fail "the listener check for logins names the owner's program and shows the agent's without a name" "$scenario
+$out"
   fi
 
   # A login of the owner: the program prints its address, the browser's redirect comes back through the port.
@@ -451,7 +569,9 @@ $scenario"
   fi
 
   # A new process has the name of the shell until it becomes sleep, so wait for both, at most 5 seconds.
-  out="$(mcp_run "$cid" "$token" '
+  out="$(mcp_call "$cid" "$token" run --structured '
+    .result | select(.structuredContent.job.state == "running" and .structuredContent.job.exit_code == 0
+      and .structuredContent.chunks[0].text == "2\n") | .structuredContent.job.id, .content[0].text' --arg command '
     (setsid sleep 4242 &) ; (setsid sleep 4242 &)
     for _ in $(seq 50); do
       [ "$(pgrep -c -f "^sleep 4242")" -lt 2 ] || break
@@ -459,7 +579,9 @@ $scenario"
     done
     pgrep -c -f "^sleep 4242"')"
   out="$out
-$(mcp_call "$cid" "$token" stop --arg job "$(sed -n '1s/^job \([^:]*\):.*/\1/p' <<< "$out")")
+$(mcp_call "$cid" "$token" stop --structured '
+  .result | select(.structuredContent.job.state == "stopped" and .structuredContent.job.stop_reason == "request")
+  | .content[0].text' --arg job "$(head -n 1 <<< "$out")")
 $(docker exec "$cid" sh -c '! pgrep -f "^sleep 4242" || echo LEFT')"
   if grep -qx 2 <<< "$out" && grep -q 'stopped: by request' <<< "$out" && ! grep -q LEFT <<< "$out"; then
     pass "stopping a job ends detached processes too"
@@ -527,9 +649,21 @@ $(docker exec "$cid" sh -c '! pgrep -f "^sleep 4242" || echo LEFT')"
   else
     fail "the health check covers MCP"
   fi
+  # While the server is down, Caddy logs the address of each request to it.
+  request_as_owner "$cid" '/mcp?token=smoke-private' -H 'Referer: http://127.0.0.1:8080/lab?token=smoke-private' >/dev/null
+  for _ in {1..20}; do
+    out="$(docker logs "$cid" 2>&1)"
+    ! grep -qF '"uri":"/mcp?' <<< "$out" || break
+    sleep 0.1
+  done
+  if [[ "$out" = *'"uri":"/mcp?'* && "$out" != *smoke-private* ]]; then
+    pass "Caddy logs an address without a token in it"
+  else
+    fail "Caddy logs an address without a token in it"
+  fi
 
   docker exec "$cid" /command/s6-svc -u /run/service/mcp
-  wait_for_url "$cid" http://127.0.0.1:8080/health || true
+  wait_for_mcp "$cid" || return 0
   mcp_run "$cid" "$token" '(setsid sh -c "while :; do caddy respond --listen :8080 --body false-page; sleep 0.1; done" >/dev/null 2>&1 &)' >/dev/null
   docker exec "$cid" /command/s6-svc -wD -T 10000 -d /run/service/caddy
   for _ in {1..50}; do
@@ -553,14 +687,16 @@ $(docker exec "$cid" sh -c '! pgrep -f "^sleep 4242" || echo LEFT')"
   docker exec "$cid" sed -i "s/='TRUE'/='true'/" /etc/workspace/config.env
   docker restart "$cid" >/dev/null
   wait_for_url "$cid" http://127.0.0.1:8080/code/healthz || true
+  wait_for_mcp "$cid" || return 0
   serve_as_agent "$cid" "$token" 3000 >/dev/null
   out="$(request_as_owner "$cid" /code/proxy/3000/)"
   if grep -q from-the-job <<< "$out" && ! grep -qix 'content-security-policy: sandbox' <<< "$out" &&
     grep -qi '^set-cookie: code-server-session=x' <<< "$out" && grep -qi '^clear-site-data:' <<< "$out" &&
+    grep -qF ' cookies <company=smoke-private> login <Basic smoke-private>' <<< "$out" &&
     [ "$(docker logs "$cid" 2>&1 | grep -c 'forwarded ports may run scripts')" = 1 ]; then
-    pass "only WORKSPACE_ALLOW_PORT_SCRIPTS=true lets forwarded ports run scripts and set cookies, and the log says so"
+    pass "only WORKSPACE_ALLOW_PORT_SCRIPTS=true lets forwarded ports run scripts and use cookies, and the log says so"
   else
-    fail "only WORKSPACE_ALLOW_PORT_SCRIPTS=true lets forwarded ports run scripts and set cookies, and the log says so" "$out"
+    fail "only WORKSPACE_ALLOW_PORT_SCRIPTS=true lets forwarded ports run scripts and use cookies, and the log says so" "$out"
   fi
   docker rm -f "$cid" >/dev/null
 
@@ -696,15 +832,188 @@ test_jupyter_auth() {
   done
 }
 
+# Use a terminal so Bash has job control. An existing .zshrc skips zsh's first-use menu.
+test_shells() {
+  local img="$1" out
+  if out="$(docker run --rm -t --label "$SMOKE_LABEL" --entrypoint sh "$img" -ec '
+    # Drain a redirected file list without ever waiting for input on the terminal.
+    echo "[ -t 0 ] || { echo missing terminal; cat >/dev/null; }" > /etc/profile.d/40-stdin.sh
+    echo "export OVERLAY_READS=\$((\${OVERLAY_READS:-0} + 1))" > /etc/profile.d/50-smoke.sh
+    touch /home/dev/.zshrc
+    for shell in bash zsh; do
+      for mode in -ic -lic; do
+        /command/s6-setuidgid dev env HOME=/home/dev "$shell" "$mode" "test \"\$OVERLAY_READS\" = 1" ||
+          echo "$shell $mode did not load 50-smoke.sh exactly once"
+      done
+    done
+  ' 2>&1)" && [ -z "$out" ]; then
+    pass "$img: interactive Bash and zsh read the overlay once and start quietly"
+  else
+    fail "$img: interactive Bash or zsh startup" "$out"
+  fi
+}
+
+# The extension manager logs its proxy late in startup, after /health is available.
+wait_for_jupyter() {
+  wait_for_url "$1" --unix-socket /run/workspace-jupyter/socket http://localhost/lab/api
+}
+
+test_jupyter_proxy() {
+  local img="$1" name cid log
+  for name in http_proxy HTTP_PROXY; do
+    cid="$(export http_proxy='' HTTP_PROXY=''
+      export "$name=http://user:smoke-private@proxy.invalid"
+      docker run -d --label "$SMOKE_LABEL" --network none -e PASSWORD=notebook-login \
+        -e http_proxy -e HTTP_PROXY "$img")"
+    if ! wait_for_jupyter "$cid"; then
+      fail "Jupyter did not answer with $name"
+    else
+      if docker exec --user dev "$cid" sh -eu -c '
+        curl --noproxy "*" -fsS --max-time 30 -o /dev/null -X POST \
+          -H "Authorization: token notebook-login" --unix-socket /run/workspace-jupyter/socket \
+          http://localhost/lab/api/kernels
+        environ="/proc/$(pgrep -f "[i]pykernel_launcher")/environ"
+        printf "%s=%s\n" "$1" "$(printenv "$1")" | grep -zFxq -f - "$environ"
+      ' sh "$name"; then
+        pass "notebooks inherit $name unchanged"
+      else
+        fail "notebook kernel did not start with the expected $name"
+      fi
+      # After accepting the WebSocket with 101, JupyterLab sends nothing, so curl ends at its timeout.
+      expect_status "JupyterLab accepts a WebSocket through Caddy with $name" 101 "$cid" --http1.1 --max-time 2 \
+        -H 'Authorization: token notebook-login' -H 'Connection: Upgrade' -H 'Upgrade: websocket' \
+        -H 'Sec-WebSocket-Version: 13' -H 'Sec-WebSocket-Key: c21va2Utd2Vic29ja2V0IQ==' \
+        http://127.0.0.1:8080/lab/api/events/subscribe
+      if ! log="$(docker logs "$cid" 2>&1)"; then
+        fail "could not read the container log for $name"
+      elif [[ "$log" = *smoke-private* ]]; then
+        fail "$name password appeared in the container log"
+      elif ! grep -qF 'LabApp] Extensions will be fetched using proxy [hidden]' <<< "$log"; then
+        fail "expected the JupyterLab proxy message with $name hidden"
+      else
+        pass "JupyterLab reports proxy use without the $name password"
+      fi
+    fi
+    docker rm -f "$cid" >/dev/null
+  done
+}
+
+# HTTP_PROXY is set with a login. The editor passes on what it gets from Caddy, so a page on a forwarded port would
+# receive that login, and an address rewritten for the proxy.
+check_caddy_proxy() {
+  local cid="$1" token="$2" out
+  mcp_run "$cid" "$token" "(setsid caddy respond --listen 127.0.0.1:3000 \
+      --body 'address {http.request.uri} login <{http.request.header.Proxy-Authorization}>' >/dev/null 2>&1 &)
+    for _ in \$(seq 50); do ! curl -s -o /dev/null http://127.0.0.1:3000 || break; sleep 0.1; done" >/dev/null
+  # Never print the reply. It can contain the login, in Base64.
+  out="$(request_as_owner "$cid" '/code/proxy/3000/page?q=1')"
+  if ! grep -q '^address ' <<< "$out"; then
+    fail "a page on a forwarded port answers behind a proxy"
+  elif ! grep -qF ' login <>' <<< "$out"; then
+    fail "Caddy sent the proxy login to a page on a forwarded port"
+  elif ! grep -qF 'address /page?q=1 ' <<< "$out"; then
+    fail "Caddy changed the address of a request to a forwarded port"
+  else
+    pass "a page on a forwarded port gets neither the proxy login nor a changed address"
+  fi
+}
+
+check_overlay_log() {
+  local cid="$1" base="$2" log
+  if [ "$base" = "$(image_for full)" ] && ! wait_for_jupyter "$cid"; then
+    fail "Jupyter did not answer in the proxy overlay"
+    return
+  elif ! log="$(docker logs "$cid" 2>&1)"; then
+    fail "could not read the proxy overlay log"
+    return
+  elif [[ "$log" = *smoke-private* ]]; then
+    fail "proxy password appeared in the overlay log"
+  elif ! grep -qxF 'workspace: MCP skips HTTPS_PROXY because it may contain credentials' <<< "$log"; then
+    fail "missing MCP warning for HTTPS_PROXY"
+  elif ! grep -qxF 'workspace: MCP skips HTTP_PROXY because it may contain credentials' <<< "$log"; then
+    fail "missing MCP warning for HTTP_PROXY"
+  elif ! docker exec "$cid" test ! -s /run/workspace/notice; then
+    fail "unexpected launcher notice with proxy credentials"
+  else
+    pass "the overlay logs only the names of skipped proxies"
+  fi
+  if [ "$(grep -Fxc 'mcp: skipping guide "ignored name.md": invalid name' <<< "$log")" = 1 ] &&
+    [ "$(grep -Fxc 'mcp: skipping guide "ignored-link.md": not a regular file' <<< "$log")" = 1 ]; then
+    pass "MCP explains each skipped guide once"
+  else
+    fail "expected one MCP warning for each invalid guide name and link"
+  fi
+}
+
 test_enterprise_proxy() {
-  local base="$1"
-  header "Testing: enterprise shell proxy configuration"
+  local base="$1" cid out token=smoke-mcp-token-0123456789abcdef
+  local context="$SMOKE_DIR/enterprise" help=/usr/local/share/workspace/help
+  header "Testing: enterprise shell proxy configuration and MCP guides"
   SMOKE_ENTERPRISE_IMAGE="$IMAGE_REGISTRY/enterprise:${SMOKE_DIR##*/}"
+  mkdir "$context"
+  (cd "$ROOT_DIR/templates/enterprise" && cp -R Dockerfile .dockerignore config rootfs "$context/")
+  mkdir -p "$context/rootfs$help"
+  printf '# Local checks\n%1600s\n' '' > "$context/rootfs$help/local-check.md"
+  ln -s local-check.md "$context/rootfs$help/ignored-link.md"
+  touch "$context/rootfs$help/ignored name.md"
   # The smoke base lives in the daemon's image store, not a remote Buildx builder.
   BUILDX_BUILDER='' docker build --build-arg BASE_IMAGE="$base" \
-    --tag "$SMOKE_ENTERPRISE_IMAGE" "$ROOT_DIR/templates/enterprise"
-  if docker run --rm -i --label "$SMOKE_LABEL" --entrypoint sh "$SMOKE_ENTERPRISE_IMAGE" -s <<'EOF'
+    --tag "$SMOKE_ENTERPRISE_IMAGE" "$context"
+  # Pass the synthetic credentials by name. Keep their values out of commands and failure output.
+  cid="$(unset NO_PROXY
+    HTTP_PROXY=http://user:smoke-private@proxy.invalid HTTPS_PROXY=http://user:smoke-private@proxy.invalid \
+      docker run -d --label "$SMOKE_LABEL" -e "MCP_TOKEN=$token" -e PASSWORD=mcp-password-0123456789 \
+        -e MCP_MAX_WAIT_SECONDS=2 -e HTTP_PROXY -e HTTPS_PROXY -e NO_PROXY \
+        -e http_proxy=http://container.invalid:8080 -e https_proxy= -e no_proxy=localhost,127.0.0.1 "$SMOKE_ENTERPRISE_IMAGE")"
+  wait_for_mcp "$cid" || return 0
+  out="$(mcp_initialize "$cid" "$token" .result.serverInfo.version)"
+  if [ "$out" = "$(docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.version"}}' "$base")" ]; then
+    pass "MCP in the overlay reports the base image version"
+  else
+    fail "MCP in the overlay reports the base image version" "$out"
+  fi
+  out="$(mcp_initialize "$cid" "$token" .result.instructions)"
+  if [[ "$out" = *"$help/"* && "$out" = *local-check.md* && "$out" != *ignored* && "$out" != *"Local checks"* ]] &&
+    grep -qx '# Local checks' <<< "$(mcp_run "$cid" "$token" "test ! -w $help/local-check.md && /usr/bin/cat $help/local-check.md")"; then
+    pass "MCP names the overlay guide and the agent can read it"
+  else
+    fail "MCP should advertise only the guide name and skip links and invalid names" "$out"
+  fi
+  out="$(mcp_call "$cid" "$token" run --structured '
+    .result.structuredContent.job | select(.state == "running" and .elapsed_ms >= 1900 and .elapsed_ms < 10000) | .id' \
+    --arg command 'until [ -e go-on ]; do sleep 0.1; done; echo survived' --argjson wait_seconds 50)"
+  mcp_run "$cid" "$token" 'touch go-on' >/dev/null
+  if [ -n "$out" ] && [ "$(mcp_call "$cid" "$token" output --structured '
+    .result.structuredContent | select(.job.state == "finished" and .job.exit_code == 0) | .chunks[0].text' \
+    --arg job "$out" --argjson wait_seconds 50)" = survived ]; then
+    pass "MCP caps a 50 second wait at 2 seconds and the command finishes"
+  else
+    fail "MCP caps a 50 second wait at 2 seconds and the command finishes"
+  fi
+  if ! out="$(mcp_run "$cid" "$token" '
+    test "$http_proxy" = http://container.invalid:8080 && test "$no_proxy" = localhost,127.0.0.1 &&
+      test "${https_proxy-unset}" = "" && echo preserved
+    test -z "${NO_PROXY+x}${HTTPS_PROXY+x}${HTTP_PROXY+x}" && echo filtered
+    if ! grep -aqs "smoke-pr[i]vate" /proc/[0-9]*/cmdline /proc/[0-9]*/environ /run/workspace/app.env /run/s6/basedir/env/*; then
+      echo private
+    fi')"; then
+    fail "MCP proxy check could not run"
+  elif [[ "$out" = *smoke-private* ]]; then
+    fail "MCP returned a proxy password"
+  elif ! grep -qx preserved <<< "$out"; then
+    fail "MCP changed a plain or empty proxy variable"
+  elif ! grep -qx filtered <<< "$out"; then
+    fail "MCP passed a credentialed or unset proxy variable"
+  elif ! grep -qx private <<< "$out"; then
+    fail "agent can read a proxy password in process or startup files"
+  else
+    pass "MCP keeps plain and empty proxies and hides credentials"
+  fi
+  check_caddy_proxy "$cid" "$token"
+  check_overlay_log "$cid" "$base"
+  if docker exec -t "$cid" sh -c "$(cat <<'EOF'
 set -eu
+echo 'export OVERLAY_READS=$((${OVERLAY_READS:-0} + 1))' > /etc/profile.d/50-smoke.sh
 printf '%s\n' 'HTTP_PROXY=http://proxy.invalid:8080' 'http_proxy=http://proxy.invalid:8080' \
   'NO_PROXY=localhost,127.0.0.1' 'no_proxy=localhost,127.0.0.1' \
   'PROXY_READS=$(( ${PROXY_READS:-0} + 1 ))' > /etc/enterprise/proxy.env
@@ -721,6 +1030,7 @@ for shell in bash zsh; do
   for mode in -lc -ic -lic; do
     /command/s6-setuidgid dev env -u HTTP_PROXY -u http_proxy -u NO_PROXY -u no_proxy \
       -u PROXY_READS -u USER_PROXY_RC HOME=/tmp/existing-home "$shell" "$mode" '
+        test "$(printenv OVERLAY_READS)" = 1 &&
         test "$(printenv PROXY_READS)" = 1 &&
         test "$(printenv USER_PROXY_RC)" = loaded &&
         test "$(printenv HTTP_PROXY)" = http://user.invalid:8080 &&
@@ -731,6 +1041,7 @@ for shell in bash zsh; do
   done
   /command/s6-setuidgid dev env -u PROXY_READS -u USER_PROXY_RC \
     HOME=/tmp/existing-home HTTP_PROXY=http://inherited.invalid:8080 "$shell" -c '
+      test "${OVERLAY_READS-unset}" = unset &&
       test "${PROXY_READS-unset}" = unset &&
       test "${USER_PROXY_RC-unset}" = unset &&
       test "$(printenv HTTP_PROXY)" = http://inherited.invalid:8080
@@ -738,11 +1049,22 @@ for shell in bash zsh; do
 done
 test "$before" = "$(sha256sum "$@")"
 EOF
-  then
-    pass "enterprise proxy loads once, preserves user startup files, and leaves non-interactive shells unchanged"
+  )"; then
+    pass "overlay settings load once before user files and leave plain -c shells unchanged"
   else
     fail "enterprise shell proxy configuration"
   fi
+  out="$(mcp_run "$cid" "$token" '
+    test "$OVERLAY_READS" = 1 && test "$PROXY_READS" = 1 &&
+      test "$HTTP_PROXY" = http://proxy.invalid:8080 &&
+      echo "export HTTP_PROXY=http://agent.invalid" > "$HOME/.profile" && echo loaded')"
+  if grep -qx loaded <<< "$out" &&
+    grep -qx overridden <<< "$(mcp_run "$cid" "$token" 'test "$HTTP_PROXY" = http://agent.invalid && echo overridden')"; then
+    pass "the overlay loads once in MCP and the agent profile overrides the enterprise proxy"
+  else
+    fail "MCP shell settings"
+  fi
+  docker rm -f "$cid" >/dev/null
 }
 
 test_overlay_hooks() {
@@ -753,19 +1075,47 @@ test_overlay_hooks() {
   mkdir "$context"
   (cd "$ROOT_DIR/templates/enterprise" && cp -R Dockerfile .dockerignore config rootfs "$context/")
   cp -R "$ROOT_DIR/tests/fixtures/overlay/etc" "$context/rootfs/"
+  # Generate a public test certificate and discard its key.
+  docker run --rm --label "$SMOKE_LABEL" --entrypoint openssl "$base" req -x509 -newkey ed25519 \
+    -noenc -keyout /dev/null -subj /CN=smoke > "$context/config/ca-certificates/smoke.crt"
+  # A private checkout with no executable bits. The base already protects /etc/ssl/private.
+  mkdir -p "$context/rootfs/etc/ssl/private"
+  touch "$context/rootfs/etc/ssl/private/marker"
+  find "$context/rootfs" "$context/config" -type d -exec chmod 0700 {} +
+  find "$context/rootfs" "$context/config" -type f -exec chmod 0600 {} +
   BUILDX_BUILDER='' docker build --build-arg BASE_IMAGE="$base" \
     --tag "$SMOKE_OVERLAY_IMAGE" "$context"
   # A careless snippet: both directives would win over ours if Caddy sorted them.
   printf '%s\n' 'redir /health /shadowed' 'handle /code/healthz {' 'respond "shadowed"' '}' \
     > "$SMOKE_DIR/shadow.caddy"
   cid="$(docker create --label "$SMOKE_LABEL" --health-interval 1s --health-start-period 60s \
-    --health-retries 1 -e WORKSPACE_BIND_ADDRESS=127.0.0.1 "$SMOKE_OVERLAY_IMAGE")"
+    --health-retries 1 -e WORKSPACE_BIND_ADDRESS=127.0.0.1 \
+    -e WORKSPACE_CONFIG_FILE=/run/hello-config/config.env "$SMOKE_OVERLAY_IMAGE")"
   docker cp "$SMOKE_DIR/shadow.caddy" "$cid:/etc/caddy/conf.d/shadow.caddy"
   docker start "$cid" >/dev/null
   if wait_for_health "$cid"; then
     pass "overlay container is healthy"
   else
     fail "overlay container is healthy" "$(docker logs "$cid" 2>&1)"
+  fi
+  if docker exec "$cid" sh -ec '
+    test "$(stat -c %a /etc/ssl/private)" = 700
+    test -f /etc/ssl/private/marker
+    for path in /etc/cont-init.d/50-hello /etc/s6-overlay/s6-rc.d/hello /etc/s6-overlay/s6-rc.d/hello/run; do
+      test "$(stat -c %u:%g:%a "$path")" = 0:0:755
+    done'; then
+    pass "overlay scripts and new directories are usable and private directories stay private"
+  else
+    fail "overlay file or directory modes"
+  fi
+  if docker exec --user dev "$cid" sh -ec '
+    git config --system --list >/dev/null
+    test -r /etc/enterprise/proxy.env
+    test -r /etc/enterprise/registry/.npmrc.example
+    test -r /etc/ssl/certs/smoke.pem'; then
+    pass "dev can read Git, proxy, registry and CA settings from a private checkout"
+  else
+    fail "dev cannot read the installed enterprise configuration"
   fi
   log="$(docker logs "$cid" 2>&1)"
   if awk '/cont-init: info: running .*\/50-hello$/ { if (started) exit 1; runs++ }
@@ -774,6 +1124,11 @@ test_overlay_hooks() {
     pass "startup step runs once, before every service"
   else
     fail "startup step runs once, before every service" "$log"
+  fi
+  if docker exec "$cid" sh -ec '. /run/workspace/app.env; test "$PAGER" = cat'; then
+    pass "access reads the config file written by the startup step"
+  else
+    fail "access reads the config file written by the startup step"
   fi
   # The service replies with the message that the startup step wrote.
   if [ "$(docker exec "$cid" curl --noproxy '*' -fsS --max-time 5 http://127.0.0.1:8080/hello)" = "hello from the overlay" ]; then
@@ -837,6 +1192,15 @@ test_code() {
   else
     fail "Caddyfile is formatted" "$out"
   fi
+  # Without this setting, Caddy writes a request to a socket for HTTP_PROXY and adds the login of that proxy.
+  if out="$(docker exec "$cid" caddy adapt --config /etc/caddy/Caddyfile 2>/dev/null | docker exec -i "$cid" jq -r '
+      [.. | objects | select(.handler? == "reverse_proxy")] | if length == 0 then "no routes found" else .[] end |
+      strings, (objects | select(.transport.network_proxy.from? != "none") | .upstreams[]?.dial | select(startswith("unix/")))
+    ')" && [ -z "$out" ]; then
+    pass "every route to a socket has network_proxy none"
+  else
+    fail "every route to a socket has network_proxy none" "$out"
+  fi
   if docker exec "$cid" curl --noproxy '*' -fsS --max-time 5 http://127.0.0.1:8080/code/healthz &>/dev/null; then
     pass "code-server health endpoint responding"
   else
@@ -854,6 +1218,12 @@ test_code() {
   else
     fail "xdg-open prints the address, but no control characters" "$out"
   fi
+  if out="$(docker exec --user dev "$cid" /scripts/doctor.sh 2>&1)" && grep -q 'start a program: works' <<< "$out" &&
+    grep -q 'Landlock version [1-9]' <<< "$out" && ! grep -q unknown <<< "$out"; then
+    pass "the doctor finds no fault and asks the kernel about debuggers and Landlock"
+  else
+    fail "the doctor finds no fault and asks the kernel about debuggers and Landlock" "$out"
+  fi
   test_access "$img" "$cid"
   docker rm -f "$cid" &>/dev/null || true
 
@@ -867,7 +1237,8 @@ test_mcp_toolchains() {
   local img="$1" token=smoke-mcp-token-0123456789abcdef cid out
   header "Testing: MCP toolchains"
   cid="$(docker run -d --label "$SMOKE_LABEL" -e "MCP_TOKEN=$token" -e PASSWORD=mcp-password-0123456789 "$img")"
-  wait_for_url "$cid" http://127.0.0.1:8080/health || true
+  wait_for_mcp "$cid" || return 0
+  check_image_guides "$cid" "$token" jvm.md
   out="$(mcp_run "$cid" "$token" '
     set -e
     mkdir go npm
@@ -889,13 +1260,15 @@ test_mcp_toolchains() {
 
 test_jvm_build() {
   local img="$1" cid
+  source "$ROOT_DIR/docker/retry-download.sh"
   header "Testing: Java/Kotlin/Gradle compatibility"
   cid="$(docker create --label "$SMOKE_LABEL" -e HOME=/home/dev --entrypoint /bin/sh "$img" -eu -c '
     chown -R dev:dev /tmp/jvm-smoke
     exec /command/s6-setuidgid dev gradle --no-daemon --console=plain -p /tmp/jvm-smoke run
   ')"
   docker cp "$ROOT_DIR/tests/fixtures/jvm" "$cid:/tmp/jvm-smoke"
-  if docker start --attach "$cid"; then
+  # Restart the same container so Gradle keeps dependencies it already downloaded.
+  if retry_download docker start --attach "$cid"; then
     pass "Gradle compiles and runs Java/Kotlin together on the image JDK"
   else
     fail "Java/Kotlin/Gradle compatibility"
@@ -939,7 +1312,14 @@ EOF
   '
   run_check "$img" "npm executes" "mkdir /tmp/npm-smoke && cd /tmp/npm-smoke && npm init --yes >/dev/null && node -e 'if (require(\"./package.json\").name !== \"npm-smoke\") process.exit(1)'"
   run_check "$img" "Kotlin executes" "kotlin -e 'check(2 + 2 == 4)'"
-  run_check "$img" "Go executes" "printf 'package main\nfunc main() {}\n' >/tmp/main.go && go run /tmp/main.go"
+  run_check "$img" "Go runs and dev can write the module and checksum caches" '
+    set -eu
+    mkdir -p /cache/go/pkg/mod /cache/go/pkg/sumdb/sum.golang.org
+    : > /cache/go/pkg/mod/write-test
+    : >> /cache/go/pkg/sumdb/sum.golang.org/latest
+    printf "package main\nfunc main() {}\n" >/tmp/main.go
+    go run /tmp/main.go
+  '
   run_check "$img" "Rust executes" "printf 'fn main() { assert_eq!(2 + 2, 4); }\n' >/tmp/main.rs && rustc /tmp/main.rs -o /tmp/main && /tmp/main"
   run_check "$img" "Node executes" "node -e 'if (2 + 2 !== 4) process.exit(1)'"
 
@@ -949,16 +1329,46 @@ EOF
 }
 
 test_full() {
-  local img
+  local img cid token=smoke-mcp-token-0123456789abcdef
   img="$(image_for full)"
   header "Testing: full"
   check_image_labels "$img"
+  test_jupyter_proxy "$img"
+  cid="$(docker run -d --label "$SMOKE_LABEL" --network none -e "MCP_TOKEN=$token" -e PASSWORD=mcp-password-0123456789 "$img")"
+  if wait_for_mcp "$cid"; then
+    check_image_guides "$cid" "$token" "gdb.md jvm.md"
+    check_mcp_guide "$cid" "$token" jvm.md
+    check_mcp_guide "$cid" "$token" gdb.md
+    docker rm -f "$cid" >/dev/null
+  fi
+  run_check "$img" "dev can fetch a verified Go module with the default caches" '
+    set -eux
+    cd "$(mktemp -d)"
+    go mod init example.com/x
+    test "$(go env GOPATH)" = /cache/go
+    test "$(go env GOMODCACHE)" = /cache/go/pkg/mod
+    test "$(go env GOSUMDB)" = sum.golang.org
+    timeout 90s go get golang.org/x/text@v0.21.0
+    latest=/cache/go/pkg/sumdb/sum.golang.org/latest
+    test -s "$latest"
+    test -w "$latest"
+  '
   run_version "$img" "Trivy" trivy --version
   run_check "$img" "Hyperfine executes and exports JSON v2" "hyperfine --runs 2 --export-json /tmp/hyperfine.json true && jq -e '.schema_version == 2 and (.results[0].measurements | length) == 2 and .results[0].summary.time_wall_clock.count == 2' /tmp/hyperfine.json"
 
   for cmd in jupyter-lab gdb strace ltrace valgrind tcpdump sqlite3 trivy gitleaks hyperfine; do
     run_check "$img" "$cmd exists" command -v "$cmd"
   done
+
+  # timeout ends an strace that could attach, with status 124.
+  run_check "$img" "the doctor and strace agree on what debuggers can do" '
+    denied="Operation not permitted"
+    if strace -o /dev/null true; then start=works; else start=$denied; fi
+    sleep 20 & timeout 2 strace -o /dev/null -p $!
+    if [ $? = 124 ]; then attach=works; else attach=$denied; fi
+    /scripts/doctor.sh > /tmp/doctor
+    cat /tmp/doctor
+    grep -q "start a program: $start" /tmp/doctor && grep -q "already run: $attach" /tmp/doctor'
 
   SMOKE_HOME_VOLUME="$(docker volume create --label "$SMOKE_LABEL")"
   docker run --rm --label "$SMOKE_LABEL" \
@@ -1025,12 +1435,15 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 
 if [ "$BUILD_IMAGES" = true ]; then
+  # A missing linker argument would still pass the overlay's version check with dev.
+  if [ "${WORKSPACE_IMAGE_VERSION:-dev}" = dev ]; then export WORKSPACE_IMAGE_VERSION=0.0.0-smoke; fi
   build_flavors "${FLAVORS[@]}"
 else
   for flavor in "${FLAVORS[@]}"; do docker image inspect "$(image_for "$flavor")" >/dev/null; done
 fi
 
 for flavor in "${FLAVORS[@]}"; do
+  test_shells "$(image_for "$flavor")"
   case "$flavor" in
     code) test_code ;;
     platform) test_platform ;;
