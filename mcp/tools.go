@@ -17,6 +17,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -250,38 +251,70 @@ const helpDir = "/usr/local/share/workspace/help"
 
 var guideName = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}\.md$`)
 
-func rootOwned(info os.FileInfo) bool {
-	return info.Sys().(*syscall.Stat_t).Uid == 0 && info.Mode()&0o022 == 0
+func guidePermissions(info os.FileInfo) string {
+	switch {
+	case info.Sys().(*syscall.Stat_t).Uid != 0:
+		return "not owned by root"
+	case info.Mode()&0o022 != 0:
+		return "writable by group or others"
+	case info.Mode()&0o004 == 0:
+		return "not readable by everyone"
+	case info.IsDir() && info.Mode()&0o001 == 0:
+		return "not searchable by everyone"
+	}
+	return ""
 }
 
-// Only names go into discovery. Don't follow links, open guides or take
-// instructions from a directory the agent can change.
-func guideHint() string {
+// The plain and structured servers share one scan and one set of warnings.
+var guideHint = sync.OnceValue(func() string {
 	dir, err := os.Lstat(helpDir)
-	if err != nil || !dir.IsDir() || !rootOwned(dir) {
+	if os.IsNotExist(err) {
+		return ""
+	}
+	if err != nil {
+		log.Printf("skipping guide directory: %v", err)
+		return ""
+	}
+	if !dir.IsDir() {
+		log.Printf("skipping guide directory %s: not a directory", helpDir)
+		return ""
+	}
+	if reason := guidePermissions(dir); reason != "" {
+		log.Printf("skipping guide directory %s: %s", helpDir, reason)
 		return ""
 	}
 	entries, err := os.ReadDir(helpDir)
 	if err != nil {
+		log.Printf("skipping guide directory: %v", err)
 		return ""
 	}
+	return guideList(entries)
+})
+
+// Only names go into discovery. Don't follow links or open guides.
+func guideList(entries []os.DirEntry) string {
 	var names []string
 	for _, entry := range entries {
-		if !guideName.MatchString(entry.Name()) {
+		name := entry.Name()
+		if !guideName.MatchString(name) {
+			log.Printf("skipping guide %q: invalid name", name)
 			continue
 		}
 		file, err := entry.Info()
-		if err == nil && file.Mode().IsRegular() && rootOwned(file) && file.Mode()&0o004 != 0 && file.Size() < 1500 {
-			names = append(names, entry.Name())
+		if err != nil {
+			log.Printf("skipping guide %q: %v", name, err)
+		} else if !file.Mode().IsRegular() {
+			log.Printf("skipping guide %q: not a regular file", name)
+		} else if reason := guidePermissions(file); reason != "" {
+			log.Printf("skipping guide %q: %s", name, reason)
+		} else {
+			names = append(names, name)
 		}
 	}
 	if len(names) == 0 {
 		return ""
 	}
 	list := strings.Join(names, ", ")
-	if len(list) > 128 {
-		return "\nUse run to list " + helpDir + "/ and read a guide with /usr/bin/cat."
-	}
 	return "\nTo read a guide, use run with /usr/bin/cat " + helpDir + "/FILE. Choose from " + list + "."
 }
 

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log"
 	"math"
 	"net/http"
@@ -179,6 +180,52 @@ func TestRecordHidesTheToken(t *testing.T) {
 func captureLog(to *strings.Builder) (restore func()) {
 	log.SetOutput(to)
 	return func() { log.SetOutput(os.Stderr) }
+}
+
+func TestGuideList(t *testing.T) {
+	dir := t.TempDir()
+	// Use the metadata of a root-owned overlay without requiring root to run the test.
+	guide := func(name string, uid uint32, mode os.FileMode) os.DirEntry {
+		t.Helper()
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, make([]byte, 1500), mode); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(path, mode); err != nil {
+			t.Fatal(err)
+		}
+		info, err := os.Lstat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		info.Sys().(*syscall.Stat_t).Uid = uid
+		return fs.FileInfoToDirEntry(info)
+	}
+	var out strings.Builder
+	defer captureLog(&out)()
+	good := guide("local.md", 0, 0o644)
+	if hint := guideList([]os.DirEntry{good}); !strings.Contains(hint, "local.md") || out.Len() != 0 {
+		t.Errorf("hint %q, log %q", hint, out.String())
+	}
+	hint := guideList([]os.DirEntry{
+		guide("odd\nline.md", 0, 0o644),
+		guide("owner.md", 1000, 0o644),
+		guide("writable.md", 0, 0o664),
+		guide("private.md", 0, 0o600),
+	})
+	if hint != "" || strings.Count(out.String(), "\n") != 4 {
+		t.Errorf("hint %q, log %q", hint, out.String())
+	}
+	for _, warning := range []string{
+		`"odd\nline.md": invalid name`,
+		`"owner.md": not owned by root`,
+		`"writable.md": writable by group or others`,
+		`"private.md": not readable by everyone`,
+	} {
+		if !strings.Contains(out.String(), warning) {
+			t.Errorf("missing %q in %q", warning, out.String())
+		}
+	}
 }
 
 // Jobs need the directories of the image and a kernel with Landlock.

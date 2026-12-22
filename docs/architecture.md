@@ -169,14 +169,17 @@ To teach one local workflow, add a file such as
 `rootfs/usr/local/share/workspace/help/local-check.md` to the enterprise
 template and rebuild. No registration is needed. Use a unique name
 starting with a lowercase ASCII letter, followed by up to 31 lowercase
-ASCII letters, digits or hyphens, then `.md`. If the list exceeds 128 bytes,
-the server points to the directory.
+ASCII letters, digits or hyphens, then `.md`.
 
-Keep the Markdown under 1,500 bytes. Include only commands that work as
-`agent` in that image. Anyone in the container can read it, so leave out
-secrets. The template sets the permissions. For a custom build, use a
+The built-in guides stay under 1,500 bytes. Your guides can be longer.
+Include only commands that work as `agent` in that image. Anyone in the
+container can read the guides, so leave out secrets.
+
+The template sets the permissions. For a custom build, use a
 root-owned directory and regular files readable by everyone, with write
-access only for root. Links are skipped.
+access only for root. The directory must also be searchable by everyone.
+At startup the container log names each skipped entry, including links,
+and explains why the server skipped it.
 
 ### Shell settings
 

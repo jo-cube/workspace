@@ -850,14 +850,14 @@ test_jupyter_proxy() {
 }
 
 test_enterprise_proxy() {
-  local base="$1" cid out log token=smoke-mcp-token-0123456789abcdef
+  local base="$1" cid out log= token=smoke-mcp-token-0123456789abcdef
   local context="$SMOKE_DIR/enterprise" help=/usr/local/share/workspace/help
   header "Testing: enterprise shell proxy configuration and MCP guides"
   SMOKE_ENTERPRISE_IMAGE="$IMAGE_REGISTRY/enterprise:${SMOKE_DIR##*/}"
   mkdir "$context"
   (cd "$ROOT_DIR/templates/enterprise" && cp -R Dockerfile .dockerignore config rootfs "$context/")
   mkdir -p "$context/rootfs$help"
-  echo '# Local checks' > "$context/rootfs$help/local-check.md"
+  printf '# Local checks\n%1600s\n' '' > "$context/rootfs$help/local-check.md"
   ln -s local-check.md "$context/rootfs$help/ignored-link.md"
   touch "$context/rootfs$help/ignored name.md"
   # The smoke base lives in the daemon's image store, not a remote Buildx builder.
@@ -926,6 +926,12 @@ test_enterprise_proxy() {
     fail "unexpected launcher notice with proxy credentials"
   else
     pass "the overlay logs only the names of skipped proxies"
+  fi
+  if [ "$(grep -Fxc 'mcp: skipping guide "ignored name.md": invalid name' <<< "$log")" = 1 ] &&
+    [ "$(grep -Fxc 'mcp: skipping guide "ignored-link.md": not a regular file' <<< "$log")" = 1 ]; then
+    pass "MCP explains each skipped guide once"
+  else
+    fail "expected one MCP warning for each invalid guide name and link"
   fi
   if docker exec -t "$cid" sh -c "$(cat <<'EOF'
 set -eu
