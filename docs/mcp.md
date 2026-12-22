@@ -178,8 +178,8 @@ still writes to a file while it is moved loses what it writes.
 
 Distributions may add a newer Landlock to an older kernel. Run
 `/scripts/doctor.sh` in the editor terminal to see the Landlock version.
-"Operation not permitted" from a hard link has another cause on any kernel. The
-file belongs to another user. `git clone --no-local` avoids that too.
+"Operation not permitted" from a hard link has another cause. Usually the file
+belongs to another user. `git clone --no-local` avoids that too.
 
 ## macOS
 
