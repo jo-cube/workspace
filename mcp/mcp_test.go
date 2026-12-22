@@ -259,6 +259,10 @@ func TestJobs(t *testing.T) {
 		if !strings.Contains(text, state) || !strings.Contains(text, output) || status["id"] != j.id || status["elapsed_ms"] == nil {
 			t.Errorf("%q: %v\n%s", j.command, status, shorten(text, 500))
 		}
+		// Of these commands, only the one that reaches the output limit loses some.
+		if lost := reason == "output_limit"; strings.Contains(text, " bytes of output, more was lost)") != lost || (status["output_incomplete"] == true) != lost {
+			t.Errorf("%q: %v\n%s", j.command, status, shorten(text, 500))
+		}
 		if reason == "" {
 			if status["state"] != "finished" || status["stop_reason"] != nil {
 				t.Error(status)

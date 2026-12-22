@@ -76,7 +76,11 @@ func (s jobStatus) String() string {
 	if s.State == "running" && (s.ExitCode != nil || s.Signal != 0) {
 		text += ", but processes it started still run"
 	}
-	return fmt.Sprintf("job %s: %s (%.1f s, %d bytes of output)", s.ID, text, s.elapsed.Seconds(), s.OutputBytes)
+	lost := ""
+	if s.Incomplete {
+		lost = ", more was lost"
+	}
+	return fmt.Sprintf("job %s: %s (%.1f s, %d bytes of output%s)", s.ID, text, s.elapsed.Seconds(), s.OutputBytes, lost)
 }
 
 type stopResult struct {
