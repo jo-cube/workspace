@@ -105,7 +105,7 @@ The editor can show a program that listens on a port at
 `/code/proxy/<port>/` or `/code/absproxy/<port>/`. That page shares
 the editor's origin. If the agent serves it, a script on the page could
 use your editor session and become root.
-While MCP is on, Caddy applies two restrictions.
+While MCP is on, Caddy applies three restrictions.
 
 - **Pages there run no scripts and send no forms.** Caddy adds
   `Content-Security-Policy: sandbox` even for your own apps. The initial
@@ -115,13 +115,16 @@ While MCP is on, Caddy applies two restrictions.
   `Clear-Site-Data`, `Service-Worker-Allowed`, `Strict-Transport-Security`, `Alt-Svc`, `NEL`,
   `Report-To`, and `Reporting-Endpoints`. Caddy also strips `WWW-Authenticate`, which would ask for a
   password in the editor's name. An app whose login needs one of them does not work there.
+- **Programs there receive no cookies and no `Authorization` header.** Your browser would send
+  all its cookies for this address, such as a company sign-in cookie. A proxy in front of
+  the workspace might add a login. Your own apps on these ports don't receive them either.
 
 The path check also matches other paths under `/code/` that contain
 `/proxy` or `/absproxy` in any letter case.
 
-To lift both restrictions, set `WORKSPACE_ALLOW_PORT_SCRIPTS=true` and
+To lift all three restrictions, set `WORKSPACE_ALLOW_PORT_SCRIPTS=true` and
 [apply the change](settings.md#where-to-set-values). Pages then
-run scripts, send forms, and set cookies as without MCP. **A page that the agent serves, or
+run scripts, send forms, and use cookies as without MCP. **A page that the agent serves, or
 puts in the place of a stopped app, can then control the editor and become root if you open
 it.** The log says when the setting is in effect.
 

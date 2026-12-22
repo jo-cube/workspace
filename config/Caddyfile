@@ -76,6 +76,10 @@
 				-WWW-Authenticate
 				defer
 			}
+			# Nor may such a program see the browser's other cookies for this address, or a login that a proxy in front
+			# adds. code-server needs only its own cookie, and removes that one itself.
+			request_header @ports Cookie "code-server-session={http.request.cookie.code-server-session}"
+			request_header @ports -Authorization
 			reverse_proxy unix//run/workspace/code-server.socket {
 				header_up X-Forwarded-Proto {forwarded_proto}
 				transport http {

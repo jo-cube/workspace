@@ -374,21 +374,30 @@ $script")"
   fi
 }
 
-# Start a web server as the agent that answers every request with a script and with headers that could harm the owner.
+# Start a web server as the agent that answers every request with a script, with headers that could harm the owner,
+# and with the cookies and the login that it received.
 serve_as_agent() {
   mcp_run "$1" "$2" "(setsid caddy respond --listen 127.0.0.1:$3 --header 'Content-Type: text/html' \
     --header 'Content-Security-Policy: sandbox allow-scripts allow-same-origin' --header 'Set-Cookie: code-server-session=x; Path=/' \
-    --header 'Clear-Site-Data: \"cookies\"' --body '<script>from-the-job</script>' >/dev/null 2>&1 &)
+    --header 'Clear-Site-Data: \"cookies\"' \
+    --body '<script>from-the-job</script> cookies <{http.request.header.Cookie}> login <{http.request.header.Authorization}>' >/dev/null 2>&1 &)
     for _ in \$(seq 50); do ! curl -s -o /dev/null http://127.0.0.1:$3 || break; sleep 0.1; done"
 }
 
-# Request a path as the owner, who is logged in to the editor. Prints the headers and the body.
+# Request a path as the owner, who is logged in to the editor and has a cookie of another site on the same domain.
+# A proxy in front adds a login. Prints the headers and the body. More arguments are for curl.
 request_as_owner() {
   docker exec "$1" sh -c '
-    [ -e /tmp/owner.cookies ] || curl --noproxy "*" -fsS -o /dev/null --max-time 10 -c /tmp/owner.cookies \
-      --data-urlencode "password=$2" --data-urlencode base=/code http://127.0.0.1:8080/code/login
-    curl --noproxy "*" -sS --max-time 10 --path-as-is -i -b /tmp/owner.cookies "http://127.0.0.1:8080$1" | tr -d "\r"
-  ' sh "$2" mcp-password-0123456789 2>&1
+    path="$1" password="$2"
+    shift 2
+    if [ ! -e /tmp/owner.cookies ]; then
+      curl --noproxy "*" -fsS -o /dev/null --max-time 10 -c /tmp/owner.cookies \
+        --data-urlencode "password=$password" --data-urlencode base=/code http://127.0.0.1:8080/code/login
+      printf "127.0.0.1\tFALSE\t/\tFALSE\t0\tcompany\tsmoke-private\n" >> /tmp/owner.cookies
+    fi
+    curl --noproxy "*" -sS --max-time 10 --path-as-is -i -b /tmp/owner.cookies \
+      -H "Authorization: Basic smoke-private" "$@" "http://127.0.0.1:8080$path" | tr -d "\r"
+  ' sh "$2" mcp-password-0123456789 "${@:3}" 2>&1
 }
 
 test_mcp() {
@@ -495,6 +504,16 @@ $(docker exec "$cid" awk 'FNR > 1 && $4 == "0A" { sub(/.*:/, "", $2); if ($2 != 
       pass "a page that the agent serves at $path runs no script and sets no cookie"
     else
       fail "a page that the agent serves at $path runs no script and sets no cookie" "$out"
+    fi
+    # Never print these replies. They can contain what the page should not have received.
+    out="$out
+$(request_as_owner "$cid" "$path" -H 'Connection: Upgrade' -H 'Upgrade: websocket')"
+    if [ "$(grep -c from-the-job <<< "$out")" != 2 ]; then
+      fail "a page that the agent serves at $path answers a request and a WebSocket"
+    elif [ "$(grep -cF ' cookies <> login <>' <<< "$out")" != 2 ]; then
+      fail "a page that the agent serves at $path received a cookie or a login"
+    else
+      pass "a page that the agent serves at $path receives no cookie and no login, also over a WebSocket"
     fi
   done
   mcp_run "$cid" "$token" 'echo "<script>from-the-job</script>" > page.html' >/dev/null
@@ -649,10 +668,11 @@ $(docker exec "$cid" sh -c '! pgrep -f "^sleep 4242" || echo LEFT')"
   out="$(request_as_owner "$cid" /code/proxy/3000/)"
   if grep -q from-the-job <<< "$out" && ! grep -qix 'content-security-policy: sandbox' <<< "$out" &&
     grep -qi '^set-cookie: code-server-session=x' <<< "$out" && grep -qi '^clear-site-data:' <<< "$out" &&
+    grep -qF ' cookies <company=smoke-private> login <Basic smoke-private>' <<< "$out" &&
     [ "$(docker logs "$cid" 2>&1 | grep -c 'forwarded ports may run scripts')" = 1 ]; then
-    pass "only WORKSPACE_ALLOW_PORT_SCRIPTS=true lets forwarded ports run scripts and set cookies, and the log says so"
+    pass "only WORKSPACE_ALLOW_PORT_SCRIPTS=true lets forwarded ports run scripts and use cookies, and the log says so"
   else
-    fail "only WORKSPACE_ALLOW_PORT_SCRIPTS=true lets forwarded ports run scripts and set cookies, and the log says so" "$out"
+    fail "only WORKSPACE_ALLOW_PORT_SCRIPTS=true lets forwarded ports run scripts and use cookies, and the log says so" "$out"
   fi
   docker rm -f "$cid" >/dev/null
 
