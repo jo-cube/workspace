@@ -1,8 +1,6 @@
 # Files added to the image
 
-This directory mirrors `/`. Its contents, except for this README, are copied into
-the image, where they belong to root and are executable. The paths below are
-relative to `rootfs/`.
+This directory mirrors `/`. Its contents, except for this README, are copied into the image, where they belong to root and are executable. The paths below are relative to `rootfs/`.
 
 | To add | Create |
 | --- | --- |
@@ -14,15 +12,8 @@ relative to `rootfs/`.
 | A [browser route](https://github.com/jo-cube/workspace/blob/main/docs/architecture.md#route) | `etc/caddy/conf.d/<name>.caddy` |
 | A [health check](https://github.com/jo-cube/workspace/blob/main/docs/architecture.md#health-check) | `etc/workspace-health.d/<name>.sh` |
 
-[Extending the image](https://github.com/jo-cube/workspace/blob/main/docs/architecture.md#extending-the-image)
-has a complete example. Startup steps, services, routes and health checks need a
-base image of `2.0.0` or later.
+[Extending the image](https://github.com/jo-cube/workspace/blob/main/docs/architecture.md#extending-the-image) has a complete example. Startup steps, services, routes and health checks need a base image of `2.0.0` or later.
 
-If MCP may be on, a service behind a route should listen on a Unix socket, because
-the agent could take a TCP port while the service is down. The section on routes
-shows how.
+If MCP may be on, a service behind a route should listen on a Unix socket, because the agent could take a TCP port while the service is down. The section on routes shows how.
 
-Only `etc/` and `usr/local/` are meant to be used here. Files and new directories
-get mode 0755, even from a private checkout, while existing directories keep their
-permissions. Everyone in the container can therefore read these files, and secrets
-don't belong here.
+Only `etc/` and `usr/local/` are meant to be used here. Files and new directories get mode 0755, even from a private checkout, while existing directories keep their permissions. Everyone in the container can therefore read these files, and secrets don't belong here.
